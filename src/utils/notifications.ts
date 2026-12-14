@@ -94,7 +94,7 @@ export async function syncBackgroundPrayerNotifications(
           description: 'Notifikasi suara adzan tepat waktu sholat dan imsak',
           importance: 5,
           visibility: 1,
-          sound: settings.soundEnabled ? 'adzan.wav' : undefined,
+          sound: settings.soundEnabled ? 'adzan.mp3' : undefined,
           vibration: true,
         });
       }
@@ -120,7 +120,7 @@ export async function syncBackgroundPrayerNotifications(
                 : `Waktu Sholat ${ev.key} · ${ev.cityName}`,
           body: `Telah masuk pukul ${ev.time} ${ev.tzLabel}.`,
           channelId: 'adzan_channel',
-          sound: settings.soundEnabled ? 'adzan.wav' : undefined,
+          sound: settings.soundEnabled ? 'adzan.mp3' : undefined,
           schedule: {
             at: new Date(ev.timestamp),
             allowWhileIdle: true,

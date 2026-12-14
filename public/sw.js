@@ -1,10 +1,10 @@
-const CACHE_NAME = 'lentera-ramadan-v3';
+const CACHE_NAME = 'lentera-ramadan-v4';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/audio/adzan.wav',
+  '/audio/adzan.mp3',
   '/data/doa-katalog.json',
 ];
 

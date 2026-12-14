@@ -55,7 +55,7 @@ jobs:
       - name: Copy Adzan audio & icons to Android resources
         run: |
           mkdir -p android/app/src/main/res/raw
-          cp public/audio/adzan.wav android/app/src/main/res/raw/adzan.wav
+          cp public/audio/adzan.mp3 android/app/src/main/res/raw/adzan.mp3
           mkdir -p android/app/src/main/res/drawable
           cp public/pwa-192x192.png android/app/src/main/res/drawable/ic_stat_icon.png
           for density in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do

@@ -42,12 +42,12 @@ export function playPrayerChime(): void {
 }
 
 /**
- * Plays the bundled Maqam Hijaz Adzan audio (/audio/adzan.wav) with Web Audio fallback.
+ * Plays the bundled real Muadzin Adzan audio (/audio/adzan.mp3) with Web Audio fallback.
  */
 export function playAdzanSound(onEnded?: () => void): void {
   stopAdzanSound();
   try {
-    const audio = new Audio('/audio/adzan.wav');
+    const audio = new Audio('/audio/adzan.mp3');
     currentAdzanAudio = audio;
     audio.onended = () => {
       currentAdzanAudio = null;

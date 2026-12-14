@@ -9,7 +9,7 @@ const config = {
     LocalNotifications: {
       smallIcon: 'ic_stat_icon',
       iconColor: '#0F766E',
-      sound: 'adzan.wav',
+      sound: 'adzan.mp3',
     },
   },
 };
