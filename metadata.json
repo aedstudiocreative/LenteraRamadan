@@ -1,0 +1,6 @@
+{
+  "name": "Lentera Ramadan",
+  "description": "Aplikasi pendamping ibadah Ramadan dengan jadwal imsakiyah, pengingat sholat, Al-Qur'an digital, doa harian, hitung mundur Idul Fitri, dan dark mode otomatis.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
