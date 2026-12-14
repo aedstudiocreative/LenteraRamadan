@@ -68,52 +68,7 @@ jobs:
           done
 
       - name: Configure AndroidManifest permissions & native Adzan components
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          node -e '
-            const fs = require("fs");
-            const file = process.argv[1];
-            let xml = fs.readFileSync(file, "utf8");
-            const perms = [
-              "android.permission.INTERNET",
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.SCHEDULE_EXACT_ALARM",
-              "android.permission.USE_EXACT_ALARM",
-              "android.permission.RECEIVE_BOOT_COMPLETED",
-              "android.permission.WAKE_LOCK",
-              "android.permission.VIBRATE",
-              "android.permission.FOREGROUND_SERVICE",
-              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-              "android.permission.ACCESS_FINE_LOCATION",
-              "android.permission.ACCESS_COARSE_LOCATION"
-            ];
-            for (const p of perms) {
-              if (!xml.includes(p)) {
-                xml = xml.replace("<application", `<uses-permission android:name="${p}" />\n    <application`);
-              }
-            }
-            if (!xml.includes("AdzanPlaybackService")) {
-              const components = `
-        <service
-            android:name=".AdzanPlaybackService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
-        <receiver
-            android:name=".AdzanAlarmReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-        <receiver
-            android:name=".AdzanStopReceiver"
-            android:exported="false" />
-    </application>`;
-              xml = xml.replace("</application>", components);
-            }
-            fs.writeFileSync(file, xml);
-          ' "$MANIFEST"
+        run: node scripts/configure-android-manifest.mjs android/app/src/main/AndroidManifest.xml
 
       - name: Build Debug APK
         working-directory: android
