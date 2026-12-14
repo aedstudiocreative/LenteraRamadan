@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { ArrowRight, Bell, BookOpen, HeartHandshake, Navigation, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CityModal } from './components/CityModal';
@@ -27,7 +29,7 @@ import {
 } from './utils/notifications';
 import { fetchDailyPrayerSchedule, timeToMinutes } from './utils/prayerApi';
 import { calculateQibla } from './utils/qibla';
-import { playAdzanSound, stopAdzanSound } from './utils/sound';
+import { DEFAULT_MUADZIN_ID, playAdzanSound, stopAdzanSound } from './utils/sound';
 
 const CITY_STORAGE_KEY = 'lentera_selected_city_v2';
 const THEME_STORAGE_KEY = 'ramadan_theme_mode';
@@ -37,6 +39,7 @@ const DEFAULT_REMINDERS: ReminderSettings = {
   enabled: true,
   soundEnabled: true,
   browserNotification: true,
+  muadzinId: DEFAULT_MUADZIN_ID,
   prayers: {
     Imsak: true,
     Subuh: true,
@@ -74,7 +77,7 @@ export default function App() {
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(() => {
     try {
       const saved = localStorage.getItem(REMINDER_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as ReminderSettings) : DEFAULT_REMINDERS;
+      return saved ? { ...DEFAULT_REMINDERS, ...(JSON.parse(saved) as ReminderSettings) } : DEFAULT_REMINDERS;
     } catch {
       return DEFAULT_REMINDERS;
     }
@@ -94,6 +97,7 @@ export default function App() {
   );
 
   const lastTriggeredRef = useRef<string>('');
+  const activeMuadzinId = reminderSettings.muadzinId || DEFAULT_MUADZIN_ID;
 
   // Live 1-second clock
   useEffect(() => {
@@ -101,13 +105,14 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Listen to Service Worker TRIGGER_ADZAN messages or URL query (?adzan=1)
+  // Listen to Service Worker TRIGGER_ADZAN, URL ?adzan=1, and Capacitor Native notification events
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('adzan') === '1') {
       const prayer = params.get('prayer') || 'Sholat';
+      const muadzinParam = params.get('muadzin') || activeMuadzinId;
       setIsAdzanPlaying(true);
-      playAdzanSound(() => setIsAdzanPlaying(false));
+      playAdzanSound(muadzinParam, () => setIsAdzanPlaying(false));
       setToastAlert({
         title: `Waktu ${prayer} Telah Tiba`,
         subtitle: `Suara adzan diputar · ${selectedCity.name}`,
@@ -115,21 +120,61 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname);
     }
 
-    if (!('serviceWorker' in navigator)) return;
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'TRIGGER_ADZAN') {
-        const prayer = event.data.prayer || 'Sholat';
-        setIsAdzanPlaying(true);
-        playAdzanSound(() => setIsAdzanPlaying(false));
+    let cleanupSw = () => {};
+    if ('serviceWorker' in navigator) {
+      const onMessage = (event: MessageEvent) => {
+        if (event.data?.type === 'TRIGGER_ADZAN') {
+          const prayer = event.data.prayer || 'Sholat';
+          setIsAdzanPlaying(true);
+          playAdzanSound(event.data.muadzinId || activeMuadzinId, () => setIsAdzanPlaying(false));
+          setToastAlert({
+            title: `Waktu ${prayer} Telah Tiba`,
+            subtitle: `Pengingat latar belakang · ${selectedCity.name}`,
+          });
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onMessage);
+      cleanupSw = () => navigator.serviceWorker.removeEventListener('message', onMessage);
+    }
+
+    let cleanupNative = () => {};
+    if (Capacitor.isNativePlatform()) {
+      const handles: { remove: () => Promise<void> }[] = [];
+      LocalNotifications.addListener('localNotificationReceived', (notif) => {
+        if (reminderSettings.soundEnabled) {
+          setIsAdzanPlaying(true);
+          playAdzanSound(notif.extra?.muadzinId || activeMuadzinId, () => setIsAdzanPlaying(false));
+        }
         setToastAlert({
-          title: `Waktu ${prayer} Telah Tiba`,
-          subtitle: `Pengingat latar belakang · ${selectedCity.name}`,
+          title: notif.title || 'Pengingat Waktu Sholat',
+          subtitle: notif.body || selectedCity.name,
         });
-      }
+      }).then((h) => handles.push(h));
+
+      LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+        if (reminderSettings.soundEnabled) {
+          setIsAdzanPlaying(true);
+          playAdzanSound(
+            action.notification.extra?.muadzinId || activeMuadzinId,
+            () => setIsAdzanPlaying(false)
+          );
+        }
+        setToastAlert({
+          title: action.notification.title || 'Pengingat Waktu Sholat',
+          subtitle: action.notification.body || selectedCity.name,
+        });
+      }).then((h) => handles.push(h));
+
+      cleanupNative = () => {
+        handles.forEach((h) => h.remove().catch(() => {}));
+      };
+    }
+
+    return () => {
+      cleanupSw();
+      cleanupNative();
     };
-    navigator.serviceWorker.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [selectedCity.name]);
+  }, [selectedCity.name, activeMuadzinId, reminderSettings.soundEnabled]);
 
   const todayISO = useMemo(() => {
     const y = now.getFullYear();
@@ -208,7 +253,7 @@ export default function App() {
 
           if (reminderSettings.soundEnabled) {
             setIsAdzanPlaying(true);
-            playAdzanSound(() => setIsAdzanPlaying(false));
+            playAdzanSound(activeMuadzinId, () => setIsAdzanPlaying(false));
           }
 
           setToastAlert({ title, subtitle });
@@ -224,7 +269,7 @@ export default function App() {
         break;
       }
     }
-  }, [now, schedule, reminderSettings, selectedCity, todayISO, notificationPermission]);
+  }, [now, schedule, reminderSettings, selectedCity, todayISO, notificationPermission, activeMuadzinId]);
 
   const handleSelectCity = (city: CityOption) => {
     setSelectedCity(city);
@@ -466,10 +511,10 @@ export default function App() {
         onUpdateReminderSettings={handleUpdateReminders}
         onRequestBrowserPermission={handleRequestBrowserPermission}
         onTestAlertToast={() => {
-          triggerBackgroundTestNotification(selectedCity);
+          triggerBackgroundTestNotification(selectedCity, reminderSettings.soundEnabled, activeMuadzinId);
           setToastAlert({
             title: 'Uji Suara Adzan & Notifikasi',
-            subtitle: `Nada adzan aktif untuk wilayah ${selectedCity.name}.`,
+            subtitle: `Memutar adzan pilihan · ${selectedCity.name}.`,
           });
         }}
       />

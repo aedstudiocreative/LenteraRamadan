@@ -1,10 +1,10 @@
-const CACHE_NAME = 'lentera-ramadan-v4';
+const CACHE_NAME = 'lentera-ramadan-v5';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/audio/adzan.mp3',
+  '/audio/adzan_notif.ogg',
   '/data/doa-katalog.json',
 ];
 
@@ -144,8 +144,9 @@ async function showPrayerNotification(eventItem) {
     requireInteraction: true,
     vibrate: [300, 150, 300, 150, 400],
     data: {
-      url: `/?adzan=1&prayer=${encodeURIComponent(eventItem.key)}`,
+      url: `/?adzan=1&prayer=${encodeURIComponent(eventItem.key)}&muadzin=${encodeURIComponent(eventItem.muadzinId || 'makkah')}`,
       key: eventItem.key,
+      muadzinId: eventItem.muadzinId || 'makkah',
     },
     actions: [
       { action: 'play-adzan', title: 'Putar Adzan' },
@@ -155,7 +156,12 @@ async function showPrayerNotification(eventItem) {
 
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const client of clients) {
-    client.postMessage({ type: 'TRIGGER_ADZAN', prayer: eventItem.key, time: eventItem.time });
+    client.postMessage({
+      type: 'TRIGGER_ADZAN',
+      prayer: eventItem.key,
+      time: eventItem.time,
+      muadzinId: eventItem.muadzinId || 'makkah',
+    });
   }
 }
 
@@ -196,8 +202,9 @@ async function scheduleAllEvents(payload) {
           showTrigger: new self.TimestampTrigger(item.timestamp),
           vibrate: [300, 150, 300],
           data: {
-            url: `/?adzan=1&prayer=${encodeURIComponent(item.key)}`,
+            url: `/?adzan=1&prayer=${encodeURIComponent(item.key)}&muadzin=${encodeURIComponent(payload.muadzinId || 'makkah')}`,
             key: item.key,
+            muadzinId: payload.muadzinId || 'makkah',
           },
         });
       } catch {}
@@ -205,7 +212,7 @@ async function scheduleAllEvents(payload) {
 
     if (delta <= 12 * 3600 * 1000) {
       const tId = setTimeout(() => {
-        showPrayerNotification(item);
+        showPrayerNotification({ ...item, muadzinId: payload.muadzinId || 'makkah' });
       }, delta);
       activeTimers.push(tId);
     }
@@ -226,6 +233,7 @@ self.addEventListener('message', (event) => {
     event.waitUntil(
       showPrayerNotification({
         key: data.prayer || 'Maghrib',
+        muadzinId: data.muadzinId || 'makkah',
         time: data.time || '18:00',
         cityName: data.cityName || 'Malangbong, Garut',
         tzLabel: data.tzLabel || 'WIB',
@@ -264,6 +272,7 @@ self.addEventListener('notificationclick', (event) => {
           client.postMessage({
             type: 'TRIGGER_ADZAN',
             prayer: event.notification.data?.key || 'Sholat',
+            muadzinId: event.notification.data?.muadzinId || 'makkah',
           });
           return;
         }

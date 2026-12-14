@@ -47,6 +47,7 @@ export interface ReminderSettings {
   enabled: boolean;
   soundEnabled: boolean;
   browserNotification: boolean;
+  muadzinId?: string;
   prayers: ReminderPrayers;
 }
 

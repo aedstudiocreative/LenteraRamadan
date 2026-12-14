@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { CityOption, ReminderPrayers, ReminderSettings, ThemeMode } from '../types/ramadan';
 import { BackgroundSyncResult } from '../utils/notifications';
-import { playAdzanSound, stopAdzanSound } from '../utils/sound';
+import { DEFAULT_MUADZIN_ID, MUADZIN_OPTIONS, playAdzanSound, stopAdzanSound } from '../utils/sound';
 import { LenteraLogo } from './Header';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeControl } from './ThemeControl';
@@ -55,6 +55,7 @@ export function SettingsDrawer({
   if (!isOpen) return null;
 
   const currentYear = new Date().getFullYear();
+  const activeMuadzinId = reminderSettings.muadzinId || DEFAULT_MUADZIN_ID;
 
   const toggleMaster = () => {
     onUpdateReminderSettings({
@@ -68,6 +69,17 @@ export function SettingsDrawer({
       ...reminderSettings,
       soundEnabled: !reminderSettings.soundEnabled,
     });
+  };
+
+  const handleSelectMuadzin = (muadzinId: string) => {
+    onUpdateReminderSettings({
+      ...reminderSettings,
+      muadzinId,
+    });
+    if (isAdzanPlaying) {
+      stopAdzanSound();
+      onSetAdzanPlaying(false);
+    }
   };
 
   const togglePrayerReminder = (key: keyof ReminderPrayers) => {
@@ -87,14 +99,14 @@ export function SettingsDrawer({
       return;
     }
     onSetAdzanPlaying(true);
-    playAdzanSound(() => onSetAdzanPlaying(false));
+    playAdzanSound(activeMuadzinId, () => onSetAdzanPlaying(false));
     onTestAlertToast();
   };
 
   const backgroundStatusText = !reminderSettings.enabled
     ? 'Pengingat latar belakang dinonaktifkan'
     : backgroundStatus.mode === 'native-apk'
-      ? `Alarm Android Native aktif (${backgroundStatus.scheduledCount} jadwal 7 hari ke depan berbunyi walau aplikasi ditutup)`
+      ? `Alarm Android Native aktif (${backgroundStatus.scheduledCount} jadwal 7 hari ke depan dengan suara takbir notifikasi & adzan penuh saat diketuk)`
       : notificationPermission === 'granted'
         ? backgroundStatus.mode === 'sw-trigger'
           ? `Alarm latar belakang Service Worker terjadwal (${backgroundStatus.scheduledCount} waktu sholat berikutnya)`
@@ -178,7 +190,7 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          {/* 3. Pengaturan Pengingat Adzan */}
+          {/* 3. Pengaturan Pengingat Adzan & Pilihan Muadzin */}
           <section className="space-y-2.5">
             <h3 className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
               Pengingat Suara Adzan & Notifikasi
@@ -193,6 +205,28 @@ export function SettingsDrawer({
                 <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
                   {backgroundStatusText}
                 </p>
+              </div>
+
+              {/* Pilihan Pengumandang Adzan (Streaming Ringan) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="muadzin-select"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                >
+                  Suara Pengumandang Adzan (Streaming)
+                </label>
+                <select
+                  id="muadzin-select"
+                  value={activeMuadzinId}
+                  onChange={(e) => handleSelectMuadzin(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-900 focus:border-emerald-700 focus:outline-none dark:border-neutral-800 dark:bg-[#0B1110] dark:text-neutral-100"
+                >
+                  {MUADZIN_OPTIONS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · {m.origin}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -289,7 +323,7 @@ export function SettingsDrawer({
                 </span>
               </div>
               <p>
-                Aplikasi pendamping ibadah harian dan Ramadhan dengan jadwal imsakiyah standar Kemenag RI, notifikasi suara adzan latar belakang, kompas arah kiblat trigonometri bola, Al-Qur’an digital 114 surah lengkap audio murottal, 1.590+ katalog doa, tasbih digital, hitung mundur Idul Fitri, serta mode gelap otomatis Maghrib–Subuh.
+                Aplikasi pendamping ibadah harian dan Ramadhan dengan jadwal imsakiyah standar Kemenag RI, pilihan suara pengumandang adzan, kompas arah kiblat trigonometri bola, Al-Qur’an digital 114 surah lengkap audio murottal, 1.590+ katalog doa, tasbih digital, hitung mundur Idul Fitri, serta mode gelap otomatis Maghrib–Subuh.
               </p>
               <div className="space-y-1 border-t border-neutral-100 pt-3 dark:border-neutral-800">
                 <div className="flex justify-between gap-2">
