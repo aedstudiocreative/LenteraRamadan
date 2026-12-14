@@ -1,5 +1,4 @@
 import { Capacitor } from '@capacitor/core';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import { ArrowRight, Bell, BookOpen, HeartHandshake, Navigation, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CityModal } from './components/CityModal';
@@ -24,6 +23,7 @@ import {
 import { getEidCountdownData } from './utils/hijri';
 import {
   BackgroundSyncResult,
+  stopNativeAdzanPlayback,
   syncBackgroundPrayerNotifications,
   triggerBackgroundTestNotification,
 } from './utils/notifications';
@@ -131,50 +131,19 @@ export default function App() {
             title: `Waktu ${prayer} Telah Tiba`,
             subtitle: `Pengingat latar belakang · ${selectedCity.name}`,
           });
+        } else if (event.data?.type === 'STOP_ADZAN') {
+          stopAdzanSound();
+          setIsAdzanPlaying(false);
         }
       };
       navigator.serviceWorker.addEventListener('message', onMessage);
       cleanupSw = () => navigator.serviceWorker.removeEventListener('message', onMessage);
     }
 
-    let cleanupNative = () => {};
-    if (Capacitor.isNativePlatform()) {
-      const handles: { remove: () => Promise<void> }[] = [];
-      LocalNotifications.addListener('localNotificationReceived', (notif) => {
-        if (reminderSettings.soundEnabled) {
-          setIsAdzanPlaying(true);
-          playAdzanSound(notif.extra?.muadzinId || activeMuadzinId, () => setIsAdzanPlaying(false));
-        }
-        setToastAlert({
-          title: notif.title || 'Pengingat Waktu Sholat',
-          subtitle: notif.body || selectedCity.name,
-        });
-      }).then((h) => handles.push(h));
-
-      LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
-        if (reminderSettings.soundEnabled) {
-          setIsAdzanPlaying(true);
-          playAdzanSound(
-            action.notification.extra?.muadzinId || activeMuadzinId,
-            () => setIsAdzanPlaying(false)
-          );
-        }
-        setToastAlert({
-          title: action.notification.title || 'Pengingat Waktu Sholat',
-          subtitle: action.notification.body || selectedCity.name,
-        });
-      }).then((h) => handles.push(h));
-
-      cleanupNative = () => {
-        handles.forEach((h) => h.remove().catch(() => {}));
-      };
-    }
-
     return () => {
       cleanupSw();
-      cleanupNative();
     };
-  }, [selectedCity.name, activeMuadzinId, reminderSettings.soundEnabled]);
+  }, [selectedCity.name, activeMuadzinId]);
 
   const todayISO = useMemo(() => {
     const y = now.getFullYear();
@@ -251,16 +220,24 @@ export default function App() {
                 : `Waktu Sholat ${key}`;
           const subtitle = `${selectedCity.name} · ${currentHHMM} ${selectedCity.tzLabel}`;
 
-          if (reminderSettings.soundEnabled) {
+          if (!Capacitor.isNativePlatform() && reminderSettings.soundEnabled) {
             setIsAdzanPlaying(true);
             playAdzanSound(activeMuadzinId, () => setIsAdzanPlaying(false));
           }
 
           setToastAlert({ title, subtitle });
 
-          if (notificationPermission === 'granted' && 'Notification' in window) {
+          if (!Capacitor.isNativePlatform() && notificationPermission === 'granted' && 'Notification' in window) {
             try {
-              new Notification(title, { body: subtitle, icon: '/pwa-192x192.png' });
+              const n = new Notification(title, {
+                body: `${subtitle} · Ketuk untuk menghentikan adzan.`,
+                icon: '/pwa-192x192.png',
+              });
+              n.onclick = () => {
+                stopAdzanSound();
+                setIsAdzanPlaying(false);
+                n.close();
+              };
             } catch {
               // Ignore browser notification failure
             }
@@ -319,7 +296,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9F7] text-[#111816] dark:bg-[#0B1110] dark:text-[#ECF2EF] transition-colors duration-200 pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#F8F9F7] text-[#111816] dark:bg-[#0B1110] dark:text-[#ECF2EF] transition-colors duration-200 pb-14 md:pb-0">
       <Header
         activeTab={activeTab}
         onTabChange={handleTabChange}
@@ -349,6 +326,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     stopAdzanSound();
+                    stopNativeAdzanPlayback();
                     setIsAdzanPlaying(false);
                   }}
                   className="mt-2 text-xs font-semibold text-emerald-700 underline dark:text-emerald-400"
@@ -489,9 +467,9 @@ export default function App() {
         {activeTab === 'doa' && <DoaSection />}
       </main>
 
-      <footer className="border-t border-neutral-200/80 bg-white/50 py-6 dark:border-neutral-800/80 dark:bg-[#0B1110] no-print">
+      <footer className="border-t border-neutral-200/80 bg-white/50 py-3 dark:border-neutral-800/80 dark:bg-[#0B1110] no-print">
         <div className="mx-auto flex max-w-6xl items-center justify-center px-4 text-xs text-neutral-500 sm:px-6 dark:text-neutral-400">
-          <span>Lentera Ramadan. @ {currentYear} | Aed Studio Creative</span>
+          <span>Lentera Ramadan @ {currentYear} | Aed Studio Creative</span>
         </div>
       </footer>
 

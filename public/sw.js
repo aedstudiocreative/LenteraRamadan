@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lentera-ramadan-v5';
+const CACHE_NAME = 'lentera-ramadan-v6';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icon.svg',
@@ -133,7 +133,7 @@ async function showPrayerNotification(eventItem) {
         ? `Waktu Berbuka Puasa (Maghrib) · ${eventItem.cityName}`
         : `Waktu Sholat ${eventItem.key} · ${eventItem.cityName}`;
 
-  const body = `Pukul ${eventItem.time} ${eventItem.tzLabel}. Ketuk untuk mendengarkan suara adzan.`;
+  const body = `Pukul ${eventItem.time} ${eventItem.tzLabel}. Ketuk notifikasi atau buka panah untuk menghentikan suara adzan.`;
 
   await self.registration.showNotification(title, {
     body,
@@ -149,7 +149,7 @@ async function showPrayerNotification(eventItem) {
       muadzinId: eventItem.muadzinId || 'makkah',
     },
     actions: [
-      { action: 'play-adzan', title: 'Putar Adzan' },
+      { action: 'stop-adzan', title: 'Hentikan Adzan' },
       { action: 'dismiss', title: 'Tutup' },
     ],
   });
@@ -195,7 +195,7 @@ async function scheduleAllEvents(payload) {
               : `Waktu Sholat ${item.key} · ${item.cityName}`;
 
         await self.registration.showNotification(title, {
-          body: `Pukul ${item.time} ${item.tzLabel}. Ketuk untuk memutar adzan.`,
+          body: `Pukul ${item.time} ${item.tzLabel}. Ketuk notifikasi atau buka panah untuk menghentikan suara adzan.`,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag: `prayer-${item.dateISO}-${item.key}`,
@@ -206,6 +206,10 @@ async function scheduleAllEvents(payload) {
             key: item.key,
             muadzinId: payload.muadzinId || 'makkah',
           },
+          actions: [
+            { action: 'stop-adzan', title: 'Hentikan Adzan' },
+            { action: 'dismiss', title: 'Tutup' },
+          ],
         });
       } catch {}
     }
@@ -261,24 +265,19 @@ self.addEventListener('periodicsync', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  if (event.action === 'dismiss') return;
 
-  const targetUrl = event.notification.data?.url || '/?adzan=1';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ('focus' in client) {
-          client.focus();
-          client.postMessage({
-            type: 'TRIGGER_ADZAN',
-            prayer: event.notification.data?.key || 'Sholat',
-            muadzinId: event.notification.data?.muadzinId || 'makkah',
-          });
-          return;
-        }
+        client.postMessage({ type: 'STOP_ADZAN' });
       }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+      if (event.action === 'stop-adzan' || event.action === 'dismiss') {
+        return;
+      }
+      for (const client of clients) {
+        if ('focus' in client) {
+          return client.focus();
+        }
       }
     })
   );

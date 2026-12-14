@@ -40,6 +40,11 @@ export const MUADZIN_OPTIONS: MuadzinOption[] = [
 
 export const DEFAULT_MUADZIN_ID = 'makkah';
 
+export function getMuadzinUrl(muadzinId?: string): string {
+  const chosen = MUADZIN_OPTIONS.find((m) => m.id === muadzinId) || MUADZIN_OPTIONS[0];
+  return chosen.url;
+}
+
 let currentAdzanAudio: HTMLAudioElement | null = null;
 
 /**

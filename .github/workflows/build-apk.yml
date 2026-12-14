@@ -52,8 +52,10 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Copy Adzan audio & icons to Android resources
+      - name: Copy Adzan audio, native Android plugin, & icons to Android resources
         run: |
+          mkdir -p android/app/src/main/java/id/my/lenteraramadan/app
+          cp android-native/*.java android/app/src/main/java/id/my/lenteraramadan/app/
           mkdir -p android/app/src/main/res/raw
           cp public/audio/adzan_notif.ogg android/app/src/main/res/raw/adzan_notif.ogg
           mkdir -p android/app/src/main/res/drawable
@@ -65,7 +67,7 @@ jobs:
             cp public/pwa-maskable-512x512.png android/app/src/main/res/$density/ic_launcher_foreground.png
           done
 
-      - name: Configure AndroidManifest permissions for Exact Adzan Alarms & Qibla Compass
+      - name: Configure AndroidManifest permissions & native Adzan components
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           node -e '
@@ -73,12 +75,15 @@ jobs:
             const file = process.argv[1];
             let xml = fs.readFileSync(file, "utf8");
             const perms = [
+              "android.permission.INTERNET",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.SCHEDULE_EXACT_ALARM",
               "android.permission.USE_EXACT_ALARM",
               "android.permission.RECEIVE_BOOT_COMPLETED",
               "android.permission.WAKE_LOCK",
               "android.permission.VIBRATE",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
               "android.permission.ACCESS_FINE_LOCATION",
               "android.permission.ACCESS_COARSE_LOCATION"
             ];
@@ -86,6 +91,26 @@ jobs:
               if (!xml.includes(p)) {
                 xml = xml.replace("<application", `<uses-permission android:name="${p}" />\n    <application`);
               }
+            }
+            if (!xml.includes("AdzanPlaybackService")) {
+              const components = `
+        <service
+            android:name=".AdzanPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name=".AdzanAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".AdzanStopReceiver"
+            android:exported="false" />
+    </application>`;
+              xml = xml.replace("</application>", components);
             }
             fs.writeFileSync(file, xml);
           ' "$MANIFEST"

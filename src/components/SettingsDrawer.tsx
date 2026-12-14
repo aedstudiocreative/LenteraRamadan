@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import {
   Bell,
   BellOff,
@@ -9,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { CityOption, ReminderPrayers, ReminderSettings, ThemeMode } from '../types/ramadan';
-import { BackgroundSyncResult } from '../utils/notifications';
+import { BackgroundSyncResult, stopNativeAdzanPlayback } from '../utils/notifications';
 import { DEFAULT_MUADZIN_ID, MUADZIN_OPTIONS, playAdzanSound, stopAdzanSound } from '../utils/sound';
 import { LenteraLogo } from './Header';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -78,6 +79,7 @@ export function SettingsDrawer({
     });
     if (isAdzanPlaying) {
       stopAdzanSound();
+      stopNativeAdzanPlayback();
       onSetAdzanPlaying(false);
     }
   };
@@ -95,18 +97,21 @@ export function SettingsDrawer({
   const handleTestAdzan = () => {
     if (isAdzanPlaying) {
       stopAdzanSound();
+      stopNativeAdzanPlayback();
       onSetAdzanPlaying(false);
       return;
     }
     onSetAdzanPlaying(true);
-    playAdzanSound(activeMuadzinId, () => onSetAdzanPlaying(false));
+    if (!Capacitor.isNativePlatform()) {
+      playAdzanSound(activeMuadzinId, () => onSetAdzanPlaying(false));
+    }
     onTestAlertToast();
   };
 
   const backgroundStatusText = !reminderSettings.enabled
     ? 'Pengingat latar belakang dinonaktifkan'
     : backgroundStatus.mode === 'native-apk'
-      ? `Alarm Android Native aktif (${backgroundStatus.scheduledCount} jadwal 7 hari ke depan dengan suara takbir notifikasi & adzan penuh saat diketuk)`
+      ? `Alarm Android Native aktif (${backgroundStatus.scheduledCount} jadwal 7 hari ke depan; suara adzan langsung berbunyi otomatis saat masuk waktu, ketuk atau buka panah untuk menghentikan)`
       : notificationPermission === 'granted'
         ? backgroundStatus.mode === 'sw-trigger'
           ? `Alarm latar belakang Service Worker terjadwal (${backgroundStatus.scheduledCount} waktu sholat berikutnya)`
@@ -344,7 +349,7 @@ export function SettingsDrawer({
                 </div>
               </div>
               <div className="border-t border-neutral-100 pt-2.5 text-[11px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-                Lentera Ramadan. @ {currentYear} | Aed Studio Creative
+                Lentera Ramadan @ {currentYear} | Aed Studio Creative
               </div>
             </div>
           </section>

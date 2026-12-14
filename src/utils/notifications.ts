@@ -1,7 +1,8 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { CityOption, DailyScheduleResponse, ReminderPrayers, ReminderSettings } from '../types/ramadan';
 import { computeFallbackPrayerTimings } from './prayerApi';
+import { getMuadzinUrl } from './sound';
 
 export interface ScheduledPrayerEvent {
   id: number;
@@ -13,26 +14,36 @@ export interface ScheduledPrayerEvent {
   tzLabel: string;
 }
 
+interface NativeAlarmEvent {
+  id: number;
+  title: string;
+  body: string;
+  timestamp: number;
+}
+
+interface AdzanAlarmPlugin {
+  schedulePrayers(options: {
+    events: NativeAlarmEvent[];
+    soundEnabled: boolean;
+    muadzinUrl: string;
+  }): Promise<{ scheduledCount: number }>;
+  testAdzan(options: {
+    title: string;
+    body: string;
+    soundEnabled: boolean;
+    muadzinUrl: string;
+  }): Promise<void>;
+  stopAdzan(): Promise<void>;
+}
+
+const AdzanAlarm = registerPlugin<AdzanAlarmPlugin>('AdzanAlarm');
+
 const PRAYER_KEYS: (keyof ReminderPrayers)[] = ['Imsak', 'Subuh', 'Dzuhur', 'Ashar', 'Maghrib', 'Isya'];
 
-// Fresh channel ID so Android creates a clean HIGH-importance channel bound to res/raw/adzan_notif.ogg
-export const ANDROID_ADZAN_CHANNEL_ID = 'adzan_takbir_v2';
-export const ANDROID_SILENT_CHANNEL_ID = 'adzan_silent_v2';
-
-async function ensureAndroidChannel(soundEnabled: boolean): Promise<string> {
-  const channelId = soundEnabled ? ANDROID_ADZAN_CHANNEL_ID : ANDROID_SILENT_CHANNEL_ID;
-  if (Capacitor.getPlatform() === 'android') {
-    await LocalNotifications.createChannel({
-      id: channelId,
-      name: soundEnabled ? 'Pengingat Suara Adzan' : 'Pengingat Sholat (Hening)',
-      description: 'Notifikasi tepat waktu sholat dan imsakiyah',
-      importance: 4, // IMPORTANCE_HIGH -> heads-up + sound
-      visibility: 1,
-      sound: soundEnabled ? 'adzan_notif.ogg' : undefined,
-      vibration: true,
-    });
-  }
-  return channelId;
+function formatPrayerTitle(key: keyof ReminderPrayers, cityName: string): string {
+  if (key === 'Imsak') return `Waktu Imsak · ${cityName}`;
+  if (key === 'Maghrib') return `Berbuka Puasa (Maghrib) · ${cityName}`;
+  return `Waktu Sholat ${key} · ${cityName}`;
 }
 
 function buildUpcomingEvents(
@@ -91,7 +102,7 @@ export async function syncBackgroundPrayerNotifications(
   todaySchedule: DailyScheduleResponse | null,
   settings: ReminderSettings
 ): Promise<BackgroundSyncResult> {
-  // 1. Native Android APK Path (Capacitor)
+  // 1. Native Android APK Path (Exact AlarmManager + Foreground MediaPlayer Service)
   if (Capacitor.isNativePlatform()) {
     try {
       const perm = await LocalNotifications.checkPermissions();
@@ -102,42 +113,31 @@ export async function syncBackgroundPrayerNotifications(
         }
       }
 
-      const channelId = await ensureAndroidChannel(settings.soundEnabled);
-
-      const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length > 0) {
-        await LocalNotifications.cancel({ notifications: pending.notifications });
-      }
+      // Cancel any old LocalNotifications schedule so notifications never duplicate
+      try {
+        const pending = await LocalNotifications.getPending();
+        if (pending.notifications.length > 0) {
+          await LocalNotifications.cancel({ notifications: pending.notifications });
+        }
+      } catch {}
 
       const events = buildUpcomingEvents(city, todaySchedule, settings, 7);
-      if (events.length === 0) {
-        return { mode: 'native-apk', scheduledCount: 0 };
-      }
+      const nativeEvents: NativeAlarmEvent[] = events.map((ev) => ({
+        id: ev.id,
+        title: formatPrayerTitle(ev.key, ev.cityName),
+        body: settings.soundEnabled
+          ? `Telah masuk pukul ${ev.time} ${ev.tzLabel}. Ketuk notifikasi atau buka panah untuk menghentikan adzan.`
+          : `Telah masuk pukul ${ev.time} ${ev.tzLabel}.`,
+        timestamp: ev.timestamp,
+      }));
 
-      await LocalNotifications.schedule({
-        notifications: events.map((ev) => ({
-          id: ev.id,
-          title:
-            ev.key === 'Imsak'
-              ? `Waktu Imsak · ${ev.cityName}`
-              : ev.key === 'Maghrib'
-                ? `Berbuka Puasa (Maghrib) · ${ev.cityName}`
-                : `Waktu Sholat ${ev.key} · ${ev.cityName}`,
-          body: `Telah masuk pukul ${ev.time} ${ev.tzLabel}. Ketuk untuk mendengarkan adzan penuh.`,
-          channelId,
-          sound: settings.soundEnabled ? 'adzan_notif.ogg' : undefined,
-          extra: {
-            prayer: ev.key,
-            muadzinId: settings.muadzinId || 'makkah',
-          },
-          schedule: {
-            at: new Date(ev.timestamp),
-            allowWhileIdle: true,
-          },
-        })),
+      const res = await AdzanAlarm.schedulePrayers({
+        events: nativeEvents,
+        soundEnabled: settings.soundEnabled,
+        muadzinUrl: getMuadzinUrl(settings.muadzinId),
       });
 
-      return { mode: 'native-apk', scheduledCount: events.length };
+      return { mode: 'native-apk', scheduledCount: res?.scheduledCount ?? nativeEvents.length };
     } catch {
       return { mode: 'native-apk', scheduledCount: 0 };
     }
@@ -201,22 +201,13 @@ export async function triggerBackgroundTestNotification(
       if (perm.display !== 'granted') {
         await LocalNotifications.requestPermissions();
       }
-      const channelId = await ensureAndroidChannel(soundEnabled);
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: 9999,
-            title: `Uji Notifikasi Adzan · ${city.name}`,
-            body: 'Suara takbir notifikasi aktif. Ketuk untuk memutar adzan pilihan Anda.',
-            channelId,
-            sound: soundEnabled ? 'adzan_notif.ogg' : undefined,
-            extra: {
-              prayer: 'Maghrib',
-              muadzinId,
-            },
-            schedule: { at: new Date(Date.now() + 2000), allowWhileIdle: true },
-          },
-        ],
+      await AdzanAlarm.testAdzan({
+        title: `Uji Suara Adzan · ${city.name}`,
+        body: soundEnabled
+          ? 'Suara adzan langsung diputar. Ketuk notifikasi atau buka panah untuk menghentikan adzan.'
+          : 'Pengingat hening aktif.',
+        soundEnabled,
+        muadzinUrl: getMuadzinUrl(muadzinId),
       });
       return;
     } catch {}
@@ -237,5 +228,14 @@ export async function triggerBackgroundTestNotification(
         });
       }
     } catch {}
+  }
+}
+
+export async function stopNativeAdzanPlayback(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await AdzanAlarm.stopAdzan();
+  } catch {
+    // Ignore
   }
 }
