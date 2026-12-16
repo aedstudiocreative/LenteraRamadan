@@ -77,6 +77,14 @@ public class AdzanAlarmPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> getActivity().finishAffinity());
+        }
+        call.resolve();
+    }
+
     public static void rescheduleFromStorage(Context context) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

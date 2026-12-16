@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lentera-ramadan-v6';
+const CACHE_NAME = 'lentera-ramadan-v7';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icon.svg',

@@ -70,13 +70,69 @@ jobs:
       - name: Configure AndroidManifest permissions & native Adzan components
         run: node scripts/configure-android-manifest.mjs android/app/src/main/AndroidManifest.xml
 
-      - name: Build Debug APK
+      - name: Prepare Release Keystore (from GitHub Secrets only)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/signing.keystore
+            node scripts/configure-android-signing.mjs android/app/build.gradle
+            echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            ALIAS="${KEY_ALIAS:-AED}"
+            keytool -genkeypair -v \
+              -keystore android/app/signing.keystore \
+              -storetype PKCS12 \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD"
+            node scripts/configure-android-signing.mjs android/app/build.gradle
+            echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::GitHub Secrets KEYSTORE_PASSWORD / KEY_PASSWORD belum diisi, sementara membangun Debug APK."
+            echo "release_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.release_ready == 'true'
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Build Debug APK (Fallback if secrets not set)
+        if: steps.signing.outputs.release_ready != 'true'
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK Artifact
+      - name: Clean sensitive keystore from runner workspace
+        if: always()
+        run: rm -f android/app/signing.keystore
+
+      - name: Upload Release APK Artifact
+        if: steps.signing.outputs.release_ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lentera-Ramadan-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      - name: Upload Debug APK Artifact
+        if: steps.signing.outputs.release_ready != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Lentera-Ramadan-APK

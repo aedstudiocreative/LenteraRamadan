@@ -23,6 +23,7 @@ import {
 import { getEidCountdownData } from './utils/hijri';
 import {
   BackgroundSyncResult,
+  exitNativeApp,
   stopNativeAdzanPlayback,
   syncBackgroundPrayerNotifications,
   triggerBackgroundTestNotification,
@@ -55,6 +56,7 @@ export default function App() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [isCityModalOpen, setIsCityModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isExitConfirmOpen, setIsExitConfirmOpen] = useState(false);
 
   const [selectedCity, setSelectedCity] = useState<CityOption>(() => {
     try {
@@ -104,6 +106,35 @@ export default function App() {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Android APK Back button handler (closes open drawer/modal, returns to Beranda, then confirms exit)
+  useEffect(() => {
+    const win = window as unknown as { __lenteraHandleBack?: () => boolean };
+    win.__lenteraHandleBack = () => {
+      if (isExitConfirmOpen) {
+        setIsExitConfirmOpen(false);
+        return true;
+      }
+      if (isMenuOpen) {
+        setIsMenuOpen(false);
+        return true;
+      }
+      if (isCityModalOpen) {
+        setIsCityModalOpen(false);
+        return true;
+      }
+      if (activeTab !== 'beranda') {
+        setActiveTab('beranda');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      setIsExitConfirmOpen(true);
+      return true;
+    };
+    return () => {
+      delete win.__lenteraHandleBack;
+    };
+  }, [isExitConfirmOpen, isMenuOpen, isCityModalOpen, activeTab]);
 
   // Listen to Service Worker TRIGGER_ADZAN, URL ?adzan=1, and Capacitor Native notification events
   useEffect(() => {
@@ -503,6 +534,50 @@ export default function App() {
         onSelect={handleSelectCity}
         onClose={() => setIsCityModalOpen(false)}
       />
+
+      {isExitConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setIsExitConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-5 shadow-xl dark:border-neutral-800 dark:bg-[#121B19]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2
+              id="exit-confirm-title"
+              className="font-display text-base font-semibold text-neutral-900 dark:text-neutral-100"
+            >
+              Keluar dari Aplikasi?
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+              Apakah Anda yakin ingin keluar dari Lentera Ramadan? Pengingat waktu sholat dan suara adzan tetap aktif di latar belakang.
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsExitConfirmOpen(false)}
+                className="min-h-[40px] rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-neutral-700 dark:bg-[#0B1110] dark:text-neutral-200"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsExitConfirmOpen(false);
+                  exitNativeApp();
+                }}
+                className="min-h-[40px] rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-900 dark:bg-emerald-600 dark:hover:bg-emerald-700"
+              >
+                Ya, Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -111,6 +111,7 @@ export function QiblaSection({ city, onSelectCityCoords }: QiblaSectionProps) {
           lng,
           tzLabel,
           tzOffsetHours,
+          kemenagId: city.kemenagId,
         });
         setGpsLoading(false);
       },

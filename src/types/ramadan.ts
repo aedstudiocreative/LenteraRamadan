@@ -20,7 +20,7 @@ export interface DailyScheduleResponse {
   dateISO: string;
   hijriFormatted: string;
   timings: PrayerTimings;
-  source: 'aladhan' | 'fallback';
+  source: 'kemenag' | 'aladhan' | 'fallback';
 }
 
 export interface MonthlyImsakiyahRow {
@@ -39,6 +39,7 @@ export interface CityOption {
   lng: number;
   tzLabel: 'WIB' | 'WITA' | 'WIT';
   tzOffsetHours: number;
+  kemenagId?: string;
 }
 
 export type ReminderPrayers = Record<'Imsak' | 'Subuh' | 'Dzuhur' | 'Ashar' | 'Maghrib' | 'Isya', boolean>;

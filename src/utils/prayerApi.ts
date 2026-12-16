@@ -1,11 +1,11 @@
+import { INDONESIAN_CITIES } from '../data/cities';
 import { CityOption, DailyScheduleResponse, MonthlyImsakiyahRow, PrayerKey, PrayerTimings } from '../types/ramadan';
 import { getHijriDateParts } from './hijri';
 
-const DAILY_CACHE_PREFIX = 'lentera_prayer_daily_v1_';
-const MONTH_CACHE_PREFIX = 'lentera_prayer_month_v1_';
+const DAILY_CACHE_PREFIX = 'lentera_prayer_daily_v2_';
+const MONTH_CACHE_PREFIX = 'lentera_prayer_month_v2_';
 
 function cleanTime(raw: string): string {
-  // Aladhan returns "04:32 (WIB)" -> extract "04:32"
   const match = raw.match(/\d{2}:\d{2}/);
   return match ? match[0] : '00:00';
 }
@@ -24,8 +24,34 @@ export function timeToMinutes(hhmm: string): number {
 }
 
 /**
- * Lightweight astronomical solar prayer time approximation (Kemenag RI angles: Fajr 20°, Isha 18°)
- * Used automatically if external API is unreachable or offline.
+ * Resolves the official Kemenag RI Kab/Kota ID (myquran/Bimas Islam) for predefined cities
+ * and nearby GPS coordinates (within ~70 km) so even saved GPS locations stay aligned.
+ */
+export function resolveCityKemenagId(city: CityOption): string | undefined {
+  if (city.kemenagId) return city.kemenagId;
+
+  const exact = INDONESIAN_CITIES.find((c) => c.id === city.id);
+  if (exact?.kemenagId) return exact.kemenagId;
+
+  let nearest: CityOption | null = null;
+  let minDist = Infinity;
+  for (const c of INDONESIAN_CITIES) {
+    const dist = Math.hypot(c.lat - city.lat, c.lng - city.lng);
+    if (dist < minDist) {
+      minDist = dist;
+      nearest = c;
+    }
+  }
+  if (nearest?.kemenagId && minDist <= 0.65) {
+    return nearest.kemenagId;
+  }
+  return undefined;
+}
+
+/**
+ * Astronomical solar prayer time calculation calibrated with Kemenag RI Ihtiyat margins
+ * (Fajr 20° +3m, Sunrise -3m, Dhuha +30m, Dhuhr +4m, Asr +3m, Maghrib +4m, Isha 18° +3m).
+ * Used automatically if official Kemenag & Aladhan APIs are unreachable or offline.
  */
 export function computeFallbackPrayerTimings(date: Date, city: CityOption): PrayerTimings {
   const start = new Date(date.getFullYear(), 0, 0);
@@ -77,13 +103,13 @@ export function computeFallbackPrayerTimings(date: Date, city: CityOption): Pray
   const asrShadowAngle = Math.atan(1 / (1 + Math.tan(Math.abs(latRad - decl)))) * deg;
   const asrOffset = hourAngle(90 - asrShadowAngle);
 
-  const subuh = toHHMM(solarNoonMinutes - fajrOffset);
-  const terbit = toHHMM(solarNoonMinutes - sunriseOffset);
-  const dhuha = addMinutesToTime(terbit, 22);
-  const dzuhur = toHHMM(solarNoonMinutes + 2);
-  const ashar = toHHMM(solarNoonMinutes + asrOffset);
-  const maghrib = toHHMM(solarNoonMinutes + sunriseOffset + 2);
-  const isya = toHHMM(solarNoonMinutes + ishaOffset);
+  const subuh = toHHMM(solarNoonMinutes - fajrOffset + 3);
+  const terbit = toHHMM(solarNoonMinutes - sunriseOffset - 3);
+  const dhuha = addMinutesToTime(terbit, 30);
+  const dzuhur = toHHMM(solarNoonMinutes + 4);
+  const ashar = toHHMM(solarNoonMinutes + asrOffset + 3);
+  const maghrib = toHHMM(solarNoonMinutes + sunriseOffset + 4);
+  const isya = toHHMM(solarNoonMinutes + ishaOffset + 3);
   const imsak = addMinutesToTime(subuh, -10);
 
   return {
@@ -98,15 +124,107 @@ export function computeFallbackPrayerTimings(date: Date, city: CityOption): Pray
   };
 }
 
+function getMonthCacheKey(city: CityOption, year: number, month: number): string {
+  const mm = String(month).padStart(2, '0');
+  const kemenagId = resolveCityKemenagId(city);
+  const scope = kemenagId ? `kemenag_${kemenagId}` : city.id;
+  return `${MONTH_CACHE_PREFIX}${scope}_${year}-${mm}`;
+}
+
+export function getCachedOrFallbackPrayerTimings(date: Date, city: CityOption): PrayerTimings {
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const yyyy = String(year);
+  const mm = String(month).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const dateISO = `${yyyy}-${mm}-${dd}`;
+
+  try {
+    const rawMonth = localStorage.getItem(getMonthCacheKey(city, year, month));
+    if (rawMonth) {
+      const rows = JSON.parse(rawMonth) as MonthlyImsakiyahRow[];
+      const match = rows.find((r) => r.dateISO === dateISO);
+      if (match?.timings) return match.timings;
+    }
+
+    const dailyKey = `${DAILY_CACHE_PREFIX}${city.id}_${dateISO}`;
+    const rawDaily = localStorage.getItem(dailyKey);
+    if (rawDaily) {
+      const parsed = JSON.parse(rawDaily) as DailyScheduleResponse;
+      if (parsed?.timings) return parsed.timings;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  return computeFallbackPrayerTimings(date, city);
+}
+
+async function fetchKemenagMonthlyRows(
+  kemenagId: string,
+  year: number,
+  month: number
+): Promise<MonthlyImsakiyahRow[] | null> {
+  const mm = String(month).padStart(2, '0');
+  try {
+    const url = `https://api.myquran.com/v2/sholat/jadwal/${kemenagId}/${year}/${mm}`;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(url, { signal: controller.signal });
+    window.clearTimeout(timer);
+
+    if (!res.ok) return null;
+    const json = await res.json();
+    const items = json?.data?.jadwal;
+    if (!json?.status || !Array.isArray(items) || items.length === 0) return null;
+
+    return items.map((entry: any, idx: number) => {
+      const dateISO = typeof entry.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
+        ? entry.date
+        : `${year}-${mm}-${String(idx + 1).padStart(2, '0')}`;
+      const [yNum, mNum, dNum] = dateISO.split('-').map(Number);
+      const d = new Date(yNum, mNum - 1, dNum);
+
+      const subuh = cleanTime(entry.subuh || '04:04');
+      const terbit = cleanTime(entry.terbit || '05:20');
+
+      return {
+        day: dNum,
+        dateISO,
+        dateReadable: new Intl.DateTimeFormat('id-ID', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+        }).format(d),
+        hijriDate: getHijriDateParts(d).formatted,
+        timings: {
+          Imsak: entry.imsak ? cleanTime(entry.imsak) : addMinutesToTime(subuh, -10),
+          Subuh: subuh,
+          Terbit: terbit,
+          Dhuha: entry.dhuha ? cleanTime(entry.dhuha) : addMinutesToTime(terbit, 30),
+          Dzuhur: cleanTime(entry.dzuhur || '11:47'),
+          Ashar: cleanTime(entry.ashar || '15:14'),
+          Maghrib: cleanTime(entry.maghrib || '18:08'),
+          Isya: cleanTime(entry.isya || '19:19'),
+        },
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDailyPrayerSchedule(
   city: CityOption,
   date: Date = new Date()
 ): Promise<DailyScheduleResponse> {
   const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const month = date.getMonth() + 1;
+  const mm = String(month).padStart(2, '0');
   const dd = String(date.getDate()).padStart(2, '0');
   const dateISO = `${yyyy}-${mm}-${dd}`;
-  const cacheKey = `${DAILY_CACHE_PREFIX}${city.id}_${dateISO}`;
+  const kemenagId = resolveCityKemenagId(city);
+  const cacheKey = `${DAILY_CACHE_PREFIX}${kemenagId ? `kemenag_${kemenagId}` : city.id}_${dateISO}`;
 
   try {
     const cached = localStorage.getItem(cacheKey);
@@ -124,8 +242,34 @@ export async function fetchDailyPrayerSchedule(
     year: 'numeric',
   }).format(date);
 
+  // 1. Primary: Official Kemenag RI (Bimas Islam via myquran.com)
+  if (kemenagId) {
+    try {
+      const monthRows = await fetchMonthlyImsakiyah(city, yyyy, month);
+      const todayRow = monthRows.find((r) => r.dateISO === dateISO);
+      if (todayRow) {
+        const result: DailyScheduleResponse = {
+          dateReadable,
+          dateISO,
+          hijriFormatted,
+          timings: todayRow.timings,
+          source: 'kemenag',
+        };
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(result));
+        } catch {
+          // Ignore quota errors
+        }
+        return result;
+      }
+    } catch {
+      // Fall through to Aladhan
+    }
+  }
+
+  // 2. Secondary: Aladhan Method 20 (Kemenag RI) + Official Ihtiyat Tune
   try {
-    const url = `https://api.aladhan.com/v1/timings/${dd}-${mm}-${yyyy}?latitude=${city.lat}&longitude=${city.lng}&method=20`;
+    const url = `https://api.aladhan.com/v1/timings/${dd}-${mm}-${yyyy}?latitude=${city.lat}&longitude=${city.lng}&method=20&tune=3,3,-4,4,3,3,0,2,0`;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 5500);
     const res = await fetch(url, { signal: controller.signal });
@@ -142,7 +286,7 @@ export async function fetchDailyPrayerSchedule(
       Imsak: t.Imsak ? cleanTime(t.Imsak) : addMinutesToTime(subuh, -10),
       Subuh: subuh,
       Terbit: terbit,
-      Dhuha: addMinutesToTime(terbit, 22),
+      Dhuha: addMinutesToTime(terbit, 30),
       Dzuhur: cleanTime(t.Dhuhr),
       Ashar: cleanTime(t.Asr),
       Maghrib: cleanTime(t.Maghrib),
@@ -182,7 +326,7 @@ export async function fetchMonthlyImsakiyah(
   month: number // 1..12
 ): Promise<MonthlyImsakiyahRow[]> {
   const mm = String(month).padStart(2, '0');
-  const cacheKey = `${MONTH_CACHE_PREFIX}${city.id}_${year}-${mm}`;
+  const cacheKey = getMonthCacheKey(city, year, month);
 
   try {
     const cached = localStorage.getItem(cacheKey);
@@ -193,8 +337,23 @@ export async function fetchMonthlyImsakiyah(
     // Ignore storage read errors
   }
 
+  // 1. Primary: Official Kemenag RI monthly schedule
+  const kemenagId = resolveCityKemenagId(city);
+  if (kemenagId) {
+    const kemenagRows = await fetchKemenagMonthlyRows(kemenagId, year, month);
+    if (kemenagRows && kemenagRows.length > 0) {
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(kemenagRows));
+      } catch {
+        // Ignore quota errors
+      }
+      return kemenagRows;
+    }
+  }
+
+  // 2. Secondary: Aladhan monthly calendar with Kemenag RI Ihtiyat Tune
   try {
-    const url = `https://api.aladhan.com/v1/calendar/${year}/${month}?latitude=${city.lat}&longitude=${city.lng}&method=20`;
+    const url = `https://api.aladhan.com/v1/calendar/${year}/${month}?latitude=${city.lat}&longitude=${city.lng}&method=20&tune=3,3,-4,4,3,3,0,2,0`;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 7000);
     const res = await fetch(url, { signal: controller.signal });
@@ -209,8 +368,8 @@ export async function fetchMonthlyImsakiyah(
       const dayNum = idx + 1;
       const d = new Date(year, month - 1, dayNum);
       const t = entry.timings || {};
-      const subuh = cleanTime(t.Fajr || '04:30');
-      const terbit = cleanTime(t.Sunrise || '05:45');
+      const subuh = cleanTime(t.Fajr || '04:04');
+      const terbit = cleanTime(t.Sunrise || '05:23');
 
       return {
         day: dayNum,
@@ -225,11 +384,11 @@ export async function fetchMonthlyImsakiyah(
           Imsak: t.Imsak ? cleanTime(t.Imsak) : addMinutesToTime(subuh, -10),
           Subuh: subuh,
           Terbit: terbit,
-          Dhuha: addMinutesToTime(terbit, 22),
-          Dzuhur: cleanTime(t.Dhuhr || '11:55'),
-          Ashar: cleanTime(t.Asr || '15:15'),
-          Maghrib: cleanTime(t.Maghrib || '17:58'),
-          Isya: cleanTime(t.Isha || '19:10'),
+          Dhuha: addMinutesToTime(terbit, 30),
+          Dzuhur: cleanTime(t.Dhuhr || '11:47'),
+          Ashar: cleanTime(t.Asr || '15:14'),
+          Maghrib: cleanTime(t.Maghrib || '18:02'),
+          Isya: cleanTime(t.Isha || '19:18'),
         },
       };
     });

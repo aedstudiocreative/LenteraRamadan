@@ -68,6 +68,7 @@ export function CityModal({ isOpen, selectedCity, onSelect, onClose }: CityModal
           lng,
           tzLabel,
           tzOffsetHours,
+          kemenagId: minDist <= 0.65 ? nearest.kemenagId : undefined,
         };
         setGpsStatus('idle');
         onSelect(customCity);

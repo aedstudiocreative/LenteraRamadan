@@ -152,7 +152,11 @@ export function EidCountdownWidget({
                   {nextPrayer.isTomorrow ? 'Menuju Besok' : 'Jadwal Berikutnya'}
                 </span>
                 <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {schedule?.source === 'aladhan' ? 'Standar Kemenag RI' : 'Hisab Astronomis'}
+                  {schedule?.source === 'kemenag'
+                    ? 'Resmi Kemenag RI'
+                    : schedule?.source === 'aladhan'
+                      ? 'Standar Kemenag RI'
+                      : 'Hisab Kemenag RI'}
                 </span>
               </div>
 

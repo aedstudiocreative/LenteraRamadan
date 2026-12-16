@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { CityOption, DailyScheduleResponse, ReminderPrayers, ReminderSettings } from '../types/ramadan';
-import { computeFallbackPrayerTimings } from './prayerApi';
+import { fetchMonthlyImsakiyah, getCachedOrFallbackPrayerTimings } from './prayerApi';
 import { getMuadzinUrl } from './sound';
 
 export interface ScheduledPrayerEvent {
@@ -34,6 +34,7 @@ interface AdzanAlarmPlugin {
     muadzinUrl: string;
   }): Promise<void>;
   stopAdzan(): Promise<void>;
+  exitApp(): Promise<void>;
 }
 
 const AdzanAlarm = registerPlugin<AdzanAlarmPlugin>('AdzanAlarm');
@@ -44,6 +45,22 @@ function formatPrayerTitle(key: keyof ReminderPrayers, cityName: string): string
   if (key === 'Imsak') return `Waktu Imsak · ${cityName}`;
   if (key === 'Maghrib') return `Berbuka Puasa (Maghrib) · ${cityName}`;
   return `Waktu Sholat ${key} · ${cityName}`;
+}
+
+async function ensureUpcomingMonthsCached(city: CityOption, daysAhead: number): Promise<void> {
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead);
+  const monthsToFetch = new Set<string>([
+    `${now.getFullYear()}-${now.getMonth() + 1}`,
+    `${end.getFullYear()}-${end.getMonth() + 1}`,
+  ]);
+
+  await Promise.all(
+    Array.from(monthsToFetch).map((ym) => {
+      const [y, m] = ym.split('-').map(Number);
+      return fetchMonthlyImsakiyah(city, y, m).catch(() => []);
+    })
+  );
 }
 
 function buildUpcomingEvents(
@@ -67,7 +84,7 @@ function buildUpcomingEvents(
     const timings =
       dOffset === 0 && todaySchedule?.dateISO === dateISO
         ? todaySchedule.timings
-        : computeFallbackPrayerTimings(d, city);
+        : getCachedOrFallbackPrayerTimings(d, city);
 
     PRAYER_KEYS.forEach((key, kIdx) => {
       if (!settings.prayers[key]) return;
@@ -121,6 +138,7 @@ export async function syncBackgroundPrayerNotifications(
         }
       } catch {}
 
+      await ensureUpcomingMonthsCached(city, 7);
       const events = buildUpcomingEvents(city, todaySchedule, settings, 7);
       const nativeEvents: NativeAlarmEvent[] = events.map((ev) => ({
         id: ev.id,
@@ -150,6 +168,7 @@ export async function syncBackgroundPrayerNotifications(
 
   try {
     const reg = await navigator.serviceWorker.ready;
+    await ensureUpcomingMonthsCached(city, 2);
     const events = buildUpcomingEvents(city, todaySchedule, settings, 2);
 
     const payload = {
@@ -235,6 +254,15 @@ export async function stopNativeAdzanPlayback(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await AdzanAlarm.stopAdzan();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function exitNativeApp(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await AdzanAlarm.exitApp();
   } catch {
     // Ignore
   }
