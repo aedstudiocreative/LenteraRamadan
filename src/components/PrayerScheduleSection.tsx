@@ -41,6 +41,16 @@ export function PrayerScheduleSection({
           </h2>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             {city.name} ({city.tzLabel}) · {schedule?.dateReadable || 'Memuat tanggal...'}
+            {schedule?.source && (
+              <span>
+                {' · '}
+                {schedule.source === 'kemenag'
+                  ? 'Resmi Kemenag RI'
+                  : schedule.source === 'aladhan'
+                    ? 'Standar Kemenag RI'
+                    : 'Hisab Kemenag RI'}
+              </span>
+            )}
           </p>
         </div>
 

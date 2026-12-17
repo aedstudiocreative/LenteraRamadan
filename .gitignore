@@ -8,3 +8,4 @@ coverage/
 !.env.example
 *.keystore
 *.jks
+public/assets/aistudio/

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lentera-ramadan-v7';
+const CACHE_NAME = 'lentera-ramadan-v9';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icon.svg',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   '/pwa-512x512.png',
   '/audio/adzan_notif.ogg',
   '/data/doa-katalog.json',
+  '/data/mutiara-islami.json',
 ];
 
 const DB_NAME = 'lentera-sw-schedule';
@@ -102,9 +103,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML, JS, CSS so updates always appear immediately on refresh
+  // Network-first (bypassing HTTP cache) for HTML, JS, CSS so updates appear immediately
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();

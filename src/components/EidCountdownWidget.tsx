@@ -1,7 +1,9 @@
-import { MoonStar } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { MoonStar, RefreshCw } from 'lucide-react';
 import { CityOption, DailyScheduleResponse } from '../types/ramadan';
 import { EidCountdownData, formatMasehiDate } from '../utils/hijri';
 import { formatCountdownHMS, getNextPrayerInfo } from '../utils/prayerApi';
+import { fetchAllMutiara, MutiaraItem, STARTER_MUTIARA } from '../data/mutiaraIslami';
 
 interface EidCountdownWidgetProps {
   now: Date;
@@ -22,6 +24,60 @@ export function EidCountdownWidget({
   onJumpToImsakiyah,
   onOpenSettings,
 }: EidCountdownWidgetProps) {
+  const [quotes, setQuotes] = useState<MutiaraItem[]>(STARTER_MUTIARA);
+  const [quoteIdx, setQuoteIdx] = useState<number>(() =>
+    Math.floor(Math.random() * STARTER_MUTIARA.length)
+  );
+  const [fading, setFading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchAllMutiara().then((all) => {
+      if (!active || all.length === 0) return;
+      setQuotes(all);
+      setQuoteIdx(Math.floor(Math.random() * all.length));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (quotes.length <= 1) return;
+    let fadeTimeout: number | undefined;
+    const interval = window.setInterval(() => {
+      setFading(true);
+      fadeTimeout = window.setTimeout(() => {
+        setQuoteIdx((prev) => {
+          if (quotes.length <= 1) return 0;
+          let next = Math.floor(Math.random() * quotes.length);
+          if (next === prev) next = (prev + 1) % quotes.length;
+          return next;
+        });
+        setFading(false);
+      }, 220);
+    }, 10000);
+
+    return () => {
+      window.clearInterval(interval);
+      if (fadeTimeout) window.clearTimeout(fadeTimeout);
+    };
+  }, [quotes]);
+
+  const handleNextQuote = () => {
+    if (quotes.length <= 1) return;
+    setFading(true);
+    window.setTimeout(() => {
+      setQuoteIdx((prev) => {
+        let next = Math.floor(Math.random() * quotes.length);
+        if (next === prev) next = (prev + 1) % quotes.length;
+        return next;
+      });
+      setFading(false);
+    }, 150);
+  };
+
+  const currentQuote = quotes[quoteIdx % quotes.length] || STARTER_MUTIARA[0];
   const nextPrayer = schedule ? getNextPrayerInfo(schedule.timings, now) : null;
   const currentTimeStr = now.toLocaleTimeString('id-ID', {
     hour: '2-digit',
@@ -80,6 +136,34 @@ export function EidCountdownWidget({
               </p>
             </>
           )}
+
+          {/* Auto-rotating Islamic Pearls of Wisdom */}
+          <div className="border-t border-neutral-100 pt-3.5 dark:border-neutral-800/80">
+            <div
+              className={`flex items-start justify-between gap-3 transition-opacity duration-200 ${
+                fading ? 'opacity-0' : 'opacity-100'
+              }`}
+              aria-live="polite"
+            >
+              <div className="space-y-1">
+                <p className="text-sm italic leading-relaxed text-neutral-700 dark:text-neutral-300">
+                  &ldquo;{currentQuote.t}&rdquo;
+                </p>
+                <p className="text-xs font-medium text-emerald-800 dark:text-emerald-400">
+                  — {currentQuote.s}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleNextQuote}
+                aria-label="Ganti kata mutiara Islami"
+                title="Ganti kata mutiara Islami"
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-emerald-800 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-emerald-400"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
 
         {!eidData.isEidToday && (

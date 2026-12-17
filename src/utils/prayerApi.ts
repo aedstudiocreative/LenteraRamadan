@@ -2,8 +2,8 @@ import { INDONESIAN_CITIES } from '../data/cities';
 import { CityOption, DailyScheduleResponse, MonthlyImsakiyahRow, PrayerKey, PrayerTimings } from '../types/ramadan';
 import { getHijriDateParts } from './hijri';
 
-const DAILY_CACHE_PREFIX = 'lentera_prayer_daily_v2_';
-const MONTH_CACHE_PREFIX = 'lentera_prayer_month_v2_';
+const DAILY_CACHE_PREFIX = 'lentera_prayer_daily_v3_';
+const MONTH_CACHE_PREFIX = 'lentera_prayer_month_v3_';
 
 function cleanTime(raw: string): string {
   const match = raw.match(/\d{2}:\d{2}/);
@@ -214,6 +214,117 @@ async function fetchKemenagMonthlyRows(
   }
 }
 
+const EQURAN_KABKOTA_MAP: Record<string, { provinsi: string; kabkota: string }> = {
+  '1208': { provinsi: 'Jawa Barat', kabkota: 'Kab. Garut' },
+  '1227': { provinsi: 'Jawa Barat', kabkota: 'Kota Tasikmalaya' },
+  '1218': { provinsi: 'Jawa Barat', kabkota: 'Kab. Tasikmalaya' },
+  '1217': { provinsi: 'Jawa Barat', kabkota: 'Kab. Sumedang' },
+  '1205': { provinsi: 'Jawa Barat', kabkota: 'Kab. Ciamis' },
+  '1219': { provinsi: 'Jawa Barat', kabkota: 'Kota Bandung' },
+  '1301': { provinsi: 'DKI Jakarta', kabkota: 'Kota Jakarta' },
+  '1638': { provinsi: 'Jawa Timur', kabkota: 'Kota Surabaya' },
+  '1505': { provinsi: 'DI Yogyakarta', kabkota: 'Kota Yogyakarta' },
+  '1433': { provinsi: 'Jawa Tengah', kabkota: 'Kota Semarang' },
+  '1221': { provinsi: 'Jawa Barat', kabkota: 'Kota Bekasi' },
+  '1107': { provinsi: 'Banten', kabkota: 'Kota Tangerang' },
+  '1225': { provinsi: 'Jawa Barat', kabkota: 'Kota Depok' },
+  '1222': { provinsi: 'Jawa Barat', kabkota: 'Kota Bogor' },
+  '1634': { provinsi: 'Jawa Timur', kabkota: 'Kota Malang' },
+  '1434': { provinsi: 'Jawa Tengah', kabkota: 'Kota Surakarta' },
+  '1224': { provinsi: 'Jawa Barat', kabkota: 'Kota Cirebon' },
+  '1106': { provinsi: 'Banten', kabkota: 'Kota Serang' },
+  '0228': { provinsi: 'Sumatera Utara', kabkota: 'Kota Medan' },
+  '0119': { provinsi: 'Aceh', kabkota: 'Kota Banda Aceh' },
+  '0314': { provinsi: 'Sumatera Barat', kabkota: 'Kota Padang' },
+  '0412': { provinsi: 'Riau', kabkota: 'Kota Pekanbaru' },
+  '0816': { provinsi: 'Sumatera Selatan', kabkota: 'Kota Palembang' },
+  '0506': { provinsi: 'Kepulauan Riau', kabkota: 'Kota Batam' },
+  '0610': { provinsi: 'Jambi', kabkota: 'Kota Jambi' },
+  '1014': { provinsi: 'Lampung', kabkota: 'Kota Bandar Lampung' },
+  '2013': { provinsi: 'Kalimantan Barat', kabkota: 'Kota Pontianak' },
+  '2214': { provinsi: 'Kalimantan Tengah', kabkota: 'Kota Palangka Raya' },
+  '1709': { provinsi: 'Bali', kabkota: 'Kota Denpasar' },
+  '1810': { provinsi: 'Nusa Tenggara Barat', kabkota: 'Kota Mataram' },
+  '1922': { provinsi: 'Nusa Tenggara Timur', kabkota: 'Kota Kupang' },
+  '2622': { provinsi: 'Sulawesi Selatan', kabkota: 'Kota Makassar' },
+  '2308': { provinsi: 'Kalimantan Timur', kabkota: 'Kota Balikpapan' },
+  '2310': { provinsi: 'Kalimantan Timur', kabkota: 'Kota Samarinda' },
+  '2113': { provinsi: 'Kalimantan Selatan', kabkota: 'Kota Banjarmasin' },
+  '2914': { provinsi: 'Sulawesi Utara', kabkota: 'Kota Manado' },
+  '2813': { provinsi: 'Sulawesi Tengah', kabkota: 'Kota Palu' },
+  '2717': { provinsi: 'Sulawesi Tenggara', kabkota: 'Kota Kendari' },
+  '3110': { provinsi: 'Maluku', kabkota: 'Kota Ambon' },
+  '3209': { provinsi: 'Maluku Utara', kabkota: 'Kota Ternate' },
+  '3329': { provinsi: 'Papua', kabkota: 'Kota Jayapura' },
+  '3413': { provinsi: 'Papua Barat Daya', kabkota: 'Kota Sorong' },
+};
+
+async function fetchEquranKemenagMonthlyRows(
+  kemenagId: string,
+  year: number,
+  month: number
+): Promise<MonthlyImsakiyahRow[] | null> {
+  const target = EQURAN_KABKOTA_MAP[kemenagId];
+  if (!target) return null;
+  const mm = String(month).padStart(2, '0');
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6500);
+    const res = await fetch('https://equran.id/api/v2/shalat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provinsi: target.provinsi,
+        kabkota: target.kabkota,
+        bulan: month,
+        tahun: year,
+      }),
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+
+    if (!res.ok) return null;
+    const json = await res.json();
+    const items = json?.data?.jadwal;
+    if (json?.code !== 200 || !Array.isArray(items) || items.length === 0) return null;
+
+    return items.map((entry: any, idx: number) => {
+      const dateISO =
+        typeof entry.tanggal_lengkap === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.tanggal_lengkap)
+          ? entry.tanggal_lengkap
+          : `${year}-${mm}-${String(idx + 1).padStart(2, '0')}`;
+      const [yNum, mNum, dNum] = dateISO.split('-').map(Number);
+      const d = new Date(yNum, mNum - 1, dNum);
+
+      const subuh = cleanTime(entry.subuh || '04:05');
+      const terbit = cleanTime(entry.terbit || '05:20');
+
+      return {
+        day: dNum,
+        dateISO,
+        dateReadable: new Intl.DateTimeFormat('id-ID', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+        }).format(d),
+        hijriDate: getHijriDateParts(d).formatted,
+        timings: {
+          Imsak: entry.imsak ? cleanTime(entry.imsak) : addMinutesToTime(subuh, -10),
+          Subuh: subuh,
+          Terbit: terbit,
+          Dhuha: entry.dhuha ? cleanTime(entry.dhuha) : addMinutesToTime(terbit, 30),
+          Dzuhur: cleanTime(entry.dzuhur || '11:48'),
+          Ashar: cleanTime(entry.ashar || '15:14'),
+          Maghrib: cleanTime(entry.maghrib || '18:08'),
+          Isya: cleanTime(entry.isya || '19:20'),
+        },
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDailyPrayerSchedule(
   city: CityOption,
   date: Date = new Date()
@@ -229,7 +340,10 @@ export async function fetchDailyPrayerSchedule(
   try {
     const cached = localStorage.getItem(cacheKey);
     if (cached) {
-      return JSON.parse(cached) as DailyScheduleResponse;
+      const parsed = JSON.parse(cached) as DailyScheduleResponse;
+      if (!kemenagId || parsed.source === 'kemenag') {
+        return parsed;
+      }
     }
   } catch {
     // Ignore storage read errors
@@ -301,10 +415,12 @@ export async function fetchDailyPrayerSchedule(
       source: 'aladhan',
     };
 
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify(result));
-    } catch {
-      // Ignore quota errors
+    if (!kemenagId) {
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(result));
+      } catch {
+        // Ignore quota errors
+      }
     }
 
     return result;
@@ -337,10 +453,12 @@ export async function fetchMonthlyImsakiyah(
     // Ignore storage read errors
   }
 
-  // 1. Primary: Official Kemenag RI monthly schedule
+  // 1. Primary: Official Kemenag RI monthly schedule (myquran -> equran backup)
   const kemenagId = resolveCityKemenagId(city);
   if (kemenagId) {
-    const kemenagRows = await fetchKemenagMonthlyRows(kemenagId, year, month);
+    const kemenagRows =
+      (await fetchKemenagMonthlyRows(kemenagId, year, month)) ||
+      (await fetchEquranKemenagMonthlyRows(kemenagId, year, month));
     if (kemenagRows && kemenagRows.length > 0) {
       try {
         localStorage.setItem(cacheKey, JSON.stringify(kemenagRows));
