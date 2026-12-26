@@ -112,14 +112,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
-            export KEY_ALIAS="${KEY_ALIAS:-AED}"
             echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/signing.keystore
-            node scripts/configure-android-signing.mjs android/app/build.gradle
             echo "release_ready=true" >> "$GITHUB_OUTPUT"
           elif [ -n "$KEYSTORE_PASSWORD" ]; then
-            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             ALIAS="${KEY_ALIAS:-AED}"
+            KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             echo "::warning::KEYSTORE_BASE64 belum diset. Membuat keystore sementara untuk build ini — jalankan workflow Generate Release Keystore lalu simpan ke KEYSTORE_BASE64 agar update APK tetap kompatibel."
             keytool -genkeypair -noprompt \
               -keystore android/app/signing.keystore \
@@ -131,62 +128,115 @@ jobs:
               -validity 10000 \
               -dname "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID" \
               -storepass "$KEYSTORE_PASSWORD" \
-              -keypass "$KEY_PASSWORD"
-            node scripts/configure-android-signing.mjs android/app/build.gradle
+              -keypass "$KEY_PASS"
             echo "release_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::GitHub Secrets KEYSTORE_PASSWORD belum diisi, sementara membangun Debug APK."
             echo "release_ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Signed Release APK
+      - name: Build Unsigned Release APK
         if: steps.signing.outputs.release_ready == 'true'
         working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'AED' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Verify Signed Release APK (AED.RSA / AED.SF & Certificate)
+      - name: Align & Sign Release APK with apksigner (META-INF/AED.SF & AED.RSA)
         if: steps.signing.outputs.release_ready == 'true'
         env:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'AED' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
-          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          SIGN_ALIAS="${KEY_ALIAS:-AED}"
+          SIGNER_NAME="$(echo "$SIGN_ALIAS" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9_-')"
+          if [ -z "$SIGNER_NAME" ]; then SIGNER_NAME="AED"; fi
+
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          FALLBACK_APK="android/app/build/outputs/apk/release/app-release.apk"
+          CLEAN_APK="android/app/build/outputs/apk/release/app-release-clean.apk"
+          ALIGNED_APK="android/app/build/outputs/apk/release/app-release-aligned.apk"
           APK_OUT="android/app/build/outputs/apk/release/Lentera-Ramadan-v${VERSION_NAME}-release.apk"
-          cp "$APK_SRC" "$APK_OUT"
+
+          if [ -f "$UNSIGNED_APK" ]; then
+            cp "$UNSIGNED_APK" "$CLEAN_APK"
+          elif [ -f "$FALLBACK_APK" ]; then
+            cp "$FALLBACK_APK" "$CLEAN_APK"
+            zip -d "$CLEAN_APK" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" "META-INF/MANIFEST.MF" || true
+          else
+            echo "::error::Tidak menemukan APK release hasil Gradle."
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
+
+          if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+            echo "::error::zipalign atau apksigner tidak ditemukan di ${ANDROID_HOME}/build-tools."
+            exit 1
+          fi
+
+          # Zipalign BEFORE apksigner (required for Android 11+ resources.arsc alignment)
+          "$ZIPALIGN" -p -f 4 "$CLEAN_APK" "$ALIGNED_APK"
+
+          # Use --v1-signer-name so apksigner writes META-INF/AED.SF & META-INF/AED.RSA instead of CERT.*
+          # Passwords are read from env vars (never exposed on CLI or logs)
+          "$APKSIGNER" sign \
+            --ks android/app/signing.keystore \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v1-signer-name "$SIGNER_NAME" \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$APK_OUT" \
+            "$ALIGNED_APK"
+
+          rm -f "$CLEAN_APK" "$ALIGNED_APK"
 
           echo "META-INF signature entries:"
-          unzip -l "$APK_OUT" "META-INF/*"
+          META_LIST="$(unzip -l "$APK_OUT" "META-INF/*")"
+          echo "$META_LIST"
+
+          if ! echo "$META_LIST" | grep -q "META-INF/${SIGNER_NAME}\.SF"; then
+            echo "::error::META-INF/${SIGNER_NAME}.SF tidak ditemukan di APK hasil tanda tangan."
+            exit 1
+          fi
+          if ! echo "$META_LIST" | grep -q "META-INF/${SIGNER_NAME}\.RSA"; then
+            echo "::error::META-INF/${SIGNER_NAME}.RSA tidak ditemukan di APK hasil tanda tangan."
+            exit 1
+          fi
+          if echo "$META_LIST" | grep -qE "META-INF/CERT\.(SF|RSA)"; then
+            echo "::error::META-INF/CERT.SF atau CERT.RSA masih tersisa di APK."
+            exit 1
+          fi
+
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_OUT")"
+          echo "$VERIFY_OUT"
 
           {
-            echo "### Build Release APK Berhasil"
+            echo "### Build & Signing Release APK Berhasil"
             echo ""
             echo "- **File**: \`Lentera-Ramadan-v${VERSION_NAME}-release.apk\`"
             echo "- **versionName**: \`${VERSION_NAME}\`"
             echo "- **versionCode**: \`${VERSION_CODE}\`"
+            echo "- **Signer Name**: \`META-INF/${SIGNER_NAME}.SF\` & \`META-INF/${SIGNER_NAME}.RSA\`"
             echo ""
             echo "#### Entri Tanda Tangan META-INF"
             echo '```text'
             unzip -l "$APK_OUT" "META-INF/*.RSA" "META-INF/*.SF" "META-INF/*.DSA" "META-INF/*.EC" || true
             echo '```'
+            echo ""
+            echo "#### Verifikasi Sertifikat (apksigner)"
+            echo '```text'
+            echo "$VERIFY_OUT"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$APKSIGNER" ]; then
-            {
-              echo "#### Verifikasi Sertifikat (apksigner)"
-              echo '```text'
-              "$APKSIGNER" verify --print-certs "$APK_OUT"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            "$APKSIGNER" verify --print-certs "$APK_OUT"
-          fi
 
       - name: Build Debug APK (Fallback if secrets not set)
         if: steps.signing.outputs.release_ready != 'true'
