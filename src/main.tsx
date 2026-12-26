@@ -26,15 +26,15 @@ if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;
-    if (sessionStorage.getItem('lentera_sw_reloaded') === 'v9') return;
+    if (sessionStorage.getItem('lentera_sw_reloaded') === 'v10') return;
     refreshing = true;
-    sessionStorage.setItem('lentera_sw_reloaded', 'v9');
+    sessionStorage.setItem('lentera_sw_reloaded', 'v10');
     window.location.reload();
   });
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
+      .register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' })
       .then((reg) => {
         reg.update().catch(() => {});
       })

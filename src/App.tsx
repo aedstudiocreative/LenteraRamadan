@@ -262,7 +262,7 @@ export default function App() {
             try {
               const n = new Notification(title, {
                 body: `${subtitle} · Ketuk untuk menghentikan adzan.`,
-                icon: '/pwa-192x192.png',
+                icon: `${import.meta.env.BASE_URL}pwa-192x192.png`,
               });
               n.onclick = () => {
                 stopAdzanSound();

@@ -90,7 +90,7 @@ export function playPrayerChime(): void {
 
 function playOfflineNotifClip(onEnded?: () => void): void {
   try {
-    const fallbackAudio = new Audio('/audio/adzan_notif.ogg');
+    const fallbackAudio = new Audio(`${import.meta.env.BASE_URL}audio/adzan_notif.ogg`);
     currentAdzanAudio = fallbackAudio;
     fallbackAudio.onended = () => {
       currentAdzanAudio = null;

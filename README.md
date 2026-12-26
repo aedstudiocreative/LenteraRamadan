@@ -87,22 +87,44 @@ Pastikan **Node.js (v20 atau v24+)** sudah terpasang.
 
 ---
 
-## Build Android APK via GitHub Actions
+## Build Android APK & Update Versi Otomatis (GitHub Actions)
 
-Workflow di `.github/workflows/build-apk.yml` otomatis membangun APK setiap kali ada *push* ke branch `main` / `master` atau dijalankan manual via **workflow_dispatch**.
+Tersedia dua workflow di `.github/workflows/` untuk tanda tangan permanen dan build APK otomatis:
 
-### Konfigurasi Tanda Tangan Release APK (GitHub Secrets)
+1. **`generate-keystore.yml` (Buat Keystore Sekali Saja)**
+   - Jalankan manual dari tab **Actions → Generate Release Keystore (AED) → Run workflow**.
+   - Pastikan secret `KEYSTORE_PASSWORD` (dan opsional `KEY_PASSWORD`) sudah ditambahkan di **Settings → Secrets and variables → Actions**.
+   - Menghasilkan keystore **PKCS12 RSA 2048-bit** dengan alias **`AED`** dan sertifikat:
+     `CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`
+   - Unduh artifact sementara **`AED-Signing-Keystore`** (masa simpan 1 hari), salin isi `signing.keystore.base64.txt` ke secret **`KEYSTORE_BASE64`**, simpan backup pribadi `signing.keystore`, lalu hapus artifact tersebut.
 
-Agar workflow menghasilkan **Signed Release APK** (`Lentera-Ramadan-Release-APK`) tanpa mengekspos kredensial di kode publik, tambahkan variabel berikut pada **Settings > Secrets and variables > Actions** di repositori GitHub Anda:
+2. **`build-apk.yml` (Build & Update Versi APK Otomatis)**
+   - Berjalan otomatis setiap *push* ke branch `main` / `master` atau manual via **workflow_dispatch** (dengan opsi override `version_name`).
+   - Setiap build otomatis menaikkan **`versionCode`** (`github.run_number`) dan **`versionName`** (`1.0.<run_number>`) melalui `scripts/configure-android-version.mjs`, sehingga APK baru bisa langsung menimpa/memperbarui versi sebelumnya tanpa uninstall.
+   - Menggunakan signing **v1 + v2** (`scripts/configure-android-signing.mjs`) sehingga file APK rilis selalu memuat **`META-INF/AED.SF`** dan **`META-INF/AED.RSA`** dengan sertifikat **`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`**, sekaligus diverifikasi otomatis dengan `apksigner verify --print-certs`.
+
+### Daftar GitHub Secrets
+
+Tambahkan pada **Settings → Secrets and variables → Actions**:
 
 | Nama Secret | Keterangan |
 | --- | --- |
-| `KEYSTORE_BASE64` | Isi file `.keystore` yang telah di-encode ke Base64 *(opsional; jika kosong akan dibuat keystore baru otomatis saat build menggunakan alias & password dari secret)* |
+| `KEYSTORE_BASE64` | Isi `signing.keystore.base64.txt` (Base64 satu baris) dari workflow `generate-keystore.yml` |
 | `KEYSTORE_PASSWORD` | Password keystore Anda |
-| `KEY_ALIAS` | Nama alias kunci penandatanganan |
-| `KEY_PASSWORD` | Password key alias Anda |
+| `KEY_ALIAS` | Nama alias kunci penandatanganan (default: `AED`) |
+| `KEY_PASSWORD` | Password key alias Anda (opsional; default mengikuti `KEYSTORE_PASSWORD`) |
 
-> **Catatan**: Jika `KEYSTORE_PASSWORD` dan `KEY_PASSWORD` belum dikonfigurasi, workflow tetap berjalan dan menghasilkan **Debug APK** (`Lentera-Ramadan-APK`). File keystore sementara selalu dihapus dari workspace runner setelah proses build selesai.
+> **Catatan**: Jika `KEYSTORE_PASSWORD` belum diisi, workflow tetap membangun **Debug APK** (`Lentera-Ramadan-APK`). File keystore sementara selalu dihapus dari runner setelah proses build selesai.
+
+---
+
+## Deploy ke GitHub Pages
+
+Workflow `.github/workflows/deploy-pages.yml` otomatis membangun dan memublikasikan versi web/PWA ke GitHub Pages setiap kali ada *push* ke `main` / `master`:
+
+1. Buka **Settings → Pages** di repositori GitHub Anda.
+2. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
+3. Workflow akan mendeteksi `base_path` secara otomatis (baik untuk URL `https://<username>.github.io/<repo>/` maupun domain kustom), menyesuaikan path aset & Service Worker PWA, lalu menambahkan `404.html` dan `.nojekyll`.
 
 ---
 

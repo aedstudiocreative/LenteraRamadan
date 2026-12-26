@@ -36,7 +36,7 @@ export function DoaSection() {
   // Load 1,592+ authentic Doas lazily from /data/doa-katalog.json and merge with core DOA_COLLECTION
   useEffect(() => {
     let cancelled = false;
-    fetch('/data/doa-katalog.json')
+    fetch(`${import.meta.env.BASE_URL}data/doa-katalog.json`)
       .then((res) => (res.ok ? res.json() : []))
       .then((extra: DoaItem[]) => {
         if (cancelled || !Array.isArray(extra) || extra.length === 0) {

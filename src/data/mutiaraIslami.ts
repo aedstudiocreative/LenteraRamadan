@@ -33,7 +33,7 @@ export async function fetchAllMutiara(): Promise<MutiaraItem[]> {
   if (cachedMutiara) return cachedMutiara;
   if (inFlightPromise) return inFlightPromise;
 
-  inFlightPromise = fetch('/data/mutiara-islami.json')
+  inFlightPromise = fetch(`${import.meta.env.BASE_URL}data/mutiara-islami.json`)
     .then(async (res) => {
       if (!res.ok) throw new Error('Failed to load mutiara-islami.json');
       const data = (await res.json()) as unknown;

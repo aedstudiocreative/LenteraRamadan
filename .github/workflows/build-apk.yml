@@ -4,6 +4,15 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Override versionName APK (opsional, default: 1.0.<run_number>)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
@@ -24,6 +33,22 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Compute Automatic APK Version
+        id: version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION_CODE="${RUN_NUMBER}"
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            VERSION_NAME="$INPUT_VERSION_NAME"
+          else
+            VERSION_NAME="1.0.${RUN_NUMBER}"
+          fi
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "APK version: $VERSION_NAME (code $VERSION_CODE)"
+
       - name: Configure Pre-installed Android SDK
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -37,7 +62,9 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build web assets
+      - name: Build web assets for Android
+        env:
+          VITE_BASE_PATH: '/'
         run: npm run build
 
       - name: Install Capacitor CLI & Android platform
@@ -70,6 +97,12 @@ jobs:
       - name: Configure AndroidManifest permissions & native Adzan components
         run: node scripts/configure-android-manifest.mjs android/app/src/main/AndroidManifest.xml
 
+      - name: Apply Automatic APK VersionCode & VersionName
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: node scripts/configure-android-version.mjs android/app/build.gradle
+
       - name: Prepare Release Keystore (from GitHub Secrets only)
         id: signing
         env:
@@ -78,18 +111,23 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/signing.keystore
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            export KEY_ALIAS="${KEY_ALIAS:-AED}"
+            echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/signing.keystore
             node scripts/configure-android-signing.mjs android/app/build.gradle
             echo "release_ready=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          elif [ -n "$KEYSTORE_PASSWORD" ]; then
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             ALIAS="${KEY_ALIAS:-AED}"
-            keytool -genkeypair -v \
+            echo "::warning::KEYSTORE_BASE64 belum diset. Membuat keystore sementara untuk build ini — jalankan workflow Generate Release Keystore lalu simpan ke KEYSTORE_BASE64 agar update APK tetap kompatibel."
+            keytool -genkeypair -noprompt \
               -keystore android/app/signing.keystore \
               -storetype PKCS12 \
               -alias "$ALIAS" \
               -keyalg RSA \
               -keysize 2048 \
+              -sigalg SHA256withRSA \
               -validity 10000 \
               -dname "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID" \
               -storepass "$KEYSTORE_PASSWORD" \
@@ -97,7 +135,7 @@ jobs:
             node scripts/configure-android-signing.mjs android/app/build.gradle
             echo "release_ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::GitHub Secrets KEYSTORE_PASSWORD / KEY_PASSWORD belum diisi, sementara membangun Debug APK."
+            echo "::warning::GitHub Secrets KEYSTORE_PASSWORD belum diisi, sementara membangun Debug APK."
             echo "release_ready=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -106,18 +144,59 @@ jobs:
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'AED' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
+      - name: Verify Signed Release APK (AED.RSA / AED.SF & Certificate)
+        if: steps.signing.outputs.release_ready == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'AED' }}
+        run: |
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="android/app/build/outputs/apk/release/Lentera-Ramadan-v${VERSION_NAME}-release.apk"
+          cp "$APK_SRC" "$APK_OUT"
+
+          echo "META-INF signature entries:"
+          unzip -l "$APK_OUT" "META-INF/*"
+
+          {
+            echo "### Build Release APK Berhasil"
+            echo ""
+            echo "- **File**: \`Lentera-Ramadan-v${VERSION_NAME}-release.apk\`"
+            echo "- **versionName**: \`${VERSION_NAME}\`"
+            echo "- **versionCode**: \`${VERSION_CODE}\`"
+            echo ""
+            echo "#### Entri Tanda Tangan META-INF"
+            echo '```text'
+            unzip -l "$APK_OUT" "META-INF/*.RSA" "META-INF/*.SF" "META-INF/*.DSA" "META-INF/*.EC" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            {
+              echo "#### Verifikasi Sertifikat (apksigner)"
+              echo '```text'
+              "$APKSIGNER" verify --print-certs "$APK_OUT"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            "$APKSIGNER" verify --print-certs "$APK_OUT"
+          fi
+
       - name: Build Debug APK (Fallback if secrets not set)
         if: steps.signing.outputs.release_ready != 'true'
         working-directory: android
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/Lentera-Ramadan-v${VERSION_NAME}-debug.apk"
 
       - name: Clean sensitive keystore from runner workspace
         if: always()
@@ -128,7 +207,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Lentera-Ramadan-Release-APK
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/release/Lentera-Ramadan-v${{ steps.version.outputs.version_name }}-release.apk
           retention-days: 30
 
       - name: Upload Debug APK Artifact
@@ -136,5 +215,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Lentera-Ramadan-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/Lentera-Ramadan-v${{ steps.version.outputs.version_name }}-debug.apk
           retention-days: 30

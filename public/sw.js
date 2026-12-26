@@ -1,12 +1,13 @@
-const CACHE_NAME = 'lentera-ramadan-v9';
+const CACHE_NAME = 'lentera-ramadan-v10';
+const BASE_PATH = new URL('./', self.registration.scope).pathname;
 const STATIC_ASSETS = [
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/audio/adzan_notif.ogg',
-  '/data/doa-katalog.json',
-  '/data/mutiara-islami.json',
+  `${BASE_PATH}manifest.webmanifest`,
+  `${BASE_PATH}icon.svg`,
+  `${BASE_PATH}pwa-192x192.png`,
+  `${BASE_PATH}pwa-512x512.png`,
+  `${BASE_PATH}audio/adzan_notif.ogg`,
+  `${BASE_PATH}data/doa-katalog.json`,
+  `${BASE_PATH}data/mutiara-islami.json`,
 ];
 
 const DB_NAME = 'lentera-sw-schedule';
@@ -73,7 +74,7 @@ self.addEventListener('fetch', (event) => {
 
   // Never cache Vite dev module files or HMR endpoints
   if (
-    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith(`${BASE_PATH}src/`) ||
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/node_modules/')
   ) {
@@ -82,8 +83,8 @@ self.addEventListener('fetch', (event) => {
 
   // Cache-first only for static media & large Doa catalog
   const isStaticMedia =
-    url.pathname.startsWith('/audio/') ||
-    url.pathname.startsWith('/data/') ||
+    url.pathname.startsWith(`${BASE_PATH}audio/`) ||
+    url.pathname.startsWith(`${BASE_PATH}data/`) ||
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.svg');
 
@@ -113,7 +114,7 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((c) => c || caches.match('/index.html')))
+      .catch(() => caches.match(event.request).then((c) => c || caches.match(`${BASE_PATH}index.html`)))
   );
 });
 
@@ -138,14 +139,14 @@ async function showPrayerNotification(eventItem) {
 
   await self.registration.showNotification(title, {
     body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: `${BASE_PATH}pwa-192x192.png`,
+    badge: `${BASE_PATH}pwa-192x192.png`,
     tag: `prayer-${eventItem.dateISO}-${eventItem.key}`,
     renotify: true,
     requireInteraction: true,
     vibrate: [300, 150, 300, 150, 400],
     data: {
-      url: `/?adzan=1&prayer=${encodeURIComponent(eventItem.key)}&muadzin=${encodeURIComponent(eventItem.muadzinId || 'makkah')}`,
+      url: `${BASE_PATH}?adzan=1&prayer=${encodeURIComponent(eventItem.key)}&muadzin=${encodeURIComponent(eventItem.muadzinId || 'makkah')}`,
       key: eventItem.key,
       muadzinId: eventItem.muadzinId || 'makkah',
     },
@@ -197,13 +198,13 @@ async function scheduleAllEvents(payload) {
 
         await self.registration.showNotification(title, {
           body: `Pukul ${item.time} ${item.tzLabel}. Ketuk notifikasi atau buka panah untuk menghentikan suara adzan.`,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: `${BASE_PATH}pwa-192x192.png`,
+          badge: `${BASE_PATH}pwa-192x192.png`,
           tag: `prayer-${item.dateISO}-${item.key}`,
           showTrigger: new self.TimestampTrigger(item.timestamp),
           vibrate: [300, 150, 300],
           data: {
-            url: `/?adzan=1&prayer=${encodeURIComponent(item.key)}&muadzin=${encodeURIComponent(payload.muadzinId || 'makkah')}`,
+            url: `${BASE_PATH}?adzan=1&prayer=${encodeURIComponent(item.key)}&muadzin=${encodeURIComponent(payload.muadzinId || 'makkah')}`,
             key: item.key,
             muadzinId: payload.muadzinId || 'makkah',
           },
