@@ -36,6 +36,9 @@ jobs:
       - name: Build web app for GitHub Pages
         env:
           RAW_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_APP_VERSION: 1.0.${{ github.run_number }}
+          VITE_APP_VERSION_CODE: ${{ github.run_number }}
         run: |
           if [ -z "$RAW_BASE_PATH" ] || [ "$RAW_BASE_PATH" = "/" ]; then
             VITE_BASE_PATH="/"

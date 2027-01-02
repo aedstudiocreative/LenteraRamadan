@@ -102,6 +102,8 @@ Tersedia dua workflow di `.github/workflows/` untuk tanda tangan permanen dan bu
    - Berjalan otomatis setiap *push* ke branch `main` / `master` atau manual via **workflow_dispatch** (dengan opsi override `version_name`).
    - Setiap build otomatis menaikkan **`versionCode`** (`github.run_number`) dan **`versionName`** (`1.0.<run_number>`) melalui `scripts/configure-android-version.mjs`, sehingga APK baru bisa langsung menimpa/memperbarui versi sebelumnya tanpa uninstall.
    - Menggunakan `zipalign` + `apksigner sign --v1-signer-name AED` (v1 + v2 + v3) sehingga file APK rilis selalu memuat **`META-INF/AED.SF`** dan **`META-INF/AED.RSA`** (bukan `CERT.SF`/`CERT.RSA` bawaan Gradle) dengan sertifikat **`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`**, sekaligus diverifikasi otomatis dengan `apksigner verify --verbose --print-certs`.
+   - Dilengkapi proteksi berlapis otomatis: **obfuscation bundle JavaScript** (`scripts/obfuscate-android-dist.mjs`, tanpa source map), **R8/ProGuard minification & shrink resources** (`scripts/configure-android-protection.mjs`), dan **verifikasi anti-tamper sertifikat** di runtime (`SignatureGuard.java`) dengan sidik jari SHA-256 ter-masking XOR.
+   - Setiap build rilis otomatis menerbitkan **GitHub Release terbaru** (`v1.0.<run_number>`) berisi file APK rilis, sehingga aplikasi (APK & web) otomatis mendeteksi pembaruan saat dibuka maupun lewat tombol **Periksa Pembaruan** di menu **Pengaturan & Info**.
 
 ### Daftar GitHub Secrets
 

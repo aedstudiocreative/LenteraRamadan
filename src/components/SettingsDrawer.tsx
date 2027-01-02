@@ -3,13 +3,16 @@ import {
   Bell,
   BellOff,
   Check,
+  Download,
   Info,
   MapPin,
+  RefreshCw,
   Square,
   Volume2,
   X,
 } from 'lucide-react';
 import { CityOption, ReminderPrayers, ReminderSettings, ThemeMode } from '../types/ramadan';
+import { AppVersionInfo, AvailableUpdateInfo, openUpdateDownload } from '../utils/appUpdater';
 import { BackgroundSyncResult, stopNativeAdzanPlayback } from '../utils/notifications';
 import { DEFAULT_MUADZIN_ID, MUADZIN_OPTIONS, playAdzanSound, stopAdzanSound } from '../utils/sound';
 import { LenteraLogo } from './Header';
@@ -32,6 +35,11 @@ interface SettingsDrawerProps {
   onUpdateReminderSettings: (next: ReminderSettings) => void;
   onRequestBrowserPermission: () => void;
   onTestAlertToast: () => void;
+  appVersion: AppVersionInfo;
+  checkingUpdate: boolean;
+  updateFeedback: string | null;
+  availableUpdate: AvailableUpdateInfo | null;
+  onCheckForUpdate: () => void;
 }
 
 const REMINDER_KEYS: (keyof ReminderPrayers)[] = ['Imsak', 'Subuh', 'Dzuhur', 'Ashar', 'Maghrib', 'Isya'];
@@ -52,6 +60,11 @@ export function SettingsDrawer({
   onUpdateReminderSettings,
   onRequestBrowserPermission,
   onTestAlertToast,
+  appVersion,
+  checkingUpdate,
+  updateFeedback,
+  availableUpdate,
+  onCheckForUpdate,
 }: SettingsDrawerProps) {
   if (!isOpen) return null;
 
@@ -324,7 +337,7 @@ export function SettingsDrawer({
               <div className="flex items-center gap-2.5">
                 <Info className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 <span className="font-ramadan text-lg text-neutral-900 dark:text-neutral-100">
-                  Lentera Ramadan · Versi 1.0
+                  Lentera Ramadan · Versi {appVersion.versionName}
                 </span>
               </div>
               <p>
@@ -347,6 +360,34 @@ export function SettingsDrawer({
                   <span>Pengembang</span>
                   <span className="font-medium text-neutral-800 dark:text-neutral-200">Aed Studio Creative</span>
                 </div>
+              </div>
+              <div className="space-y-2 border-t border-neutral-100 pt-3 dark:border-neutral-800">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onCheckForUpdate}
+                    disabled={checkingUpdate}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-800 transition-colors hover:border-emerald-700 hover:text-emerald-800 disabled:opacity-60 dark:border-neutral-700 dark:bg-[#0B1110] dark:text-neutral-200 dark:hover:border-emerald-500"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                    <span>{checkingUpdate ? 'Memeriksa...' : 'Periksa Pembaruan'}</span>
+                  </button>
+                  {availableUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => openUpdateDownload(availableUpdate.downloadUrl)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-900 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Unduh v{availableUpdate.latestVersion}</span>
+                    </button>
+                  )}
+                </div>
+                {updateFeedback && (
+                  <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                    {updateFeedback}
+                  </p>
+                )}
               </div>
               <div className="border-t border-neutral-100 pt-2.5 text-[11px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
                 Lentera Ramadan @ {currentYear} | Aed Studio Creative

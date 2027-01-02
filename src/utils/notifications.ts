@@ -35,6 +35,8 @@ interface AdzanAlarmPlugin {
   }): Promise<void>;
   stopAdzan(): Promise<void>;
   exitApp(): Promise<void>;
+  getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  openExternalUrl(options: { url: string }): Promise<void>;
 }
 
 const AdzanAlarm = registerPlugin<AdzanAlarmPlugin>('AdzanAlarm');
@@ -265,5 +267,24 @@ export async function exitNativeApp(): Promise<void> {
     await AdzanAlarm.exitApp();
   } catch {
     // Ignore
+  }
+}
+
+export async function getNativeAppVersion(): Promise<{ versionName: string; versionCode: number } | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    return await AdzanAlarm.getAppVersion();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeExternalUrl(url: string): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    await AdzanAlarm.openExternalUrl({ url });
+    return true;
+  } catch {
+    return false;
   }
 }

@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
-import { ArrowRight, Bell, BookOpen, HeartHandshake, Navigation, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Bell, BookOpen, Download, HeartHandshake, Navigation, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CityModal } from './components/CityModal';
 import { DoaSection } from './components/DoaSection';
 import { EidCountdownWidget } from './components/EidCountdownWidget';
@@ -20,6 +20,15 @@ import {
   ReminderSettings,
   ThemeMode,
 } from './types/ramadan';
+import {
+  AppVersionInfo,
+  AvailableUpdateInfo,
+  checkForAppUpdate,
+  dismissUpdateTag,
+  formatBytes,
+  getCurrentAppVersion,
+  openUpdateDownload,
+} from './utils/appUpdater';
 import { getEidCountdownData } from './utils/hijri';
 import {
   BackgroundSyncResult,
@@ -57,6 +66,15 @@ export default function App() {
   const [isCityModalOpen, setIsCityModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isExitConfirmOpen, setIsExitConfirmOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState<AppVersionInfo>({
+    versionName: '1.0.0',
+    versionCode: 0,
+    repo: '',
+  });
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
 
   const [selectedCity, setSelectedCity] = useState<CityOption>(() => {
     try {
@@ -107,10 +125,52 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
+  const runUpdateCheck = useCallback(async (force: boolean) => {
+    setCheckingUpdate(true);
+    if (force) setUpdateFeedback(null);
+    const result = await checkForAppUpdate({ force });
+    setAppVersion(result.currentVersion);
+    setCheckingUpdate(false);
+
+    if (result.status === 'available') {
+      setAvailableUpdate(result.update);
+      setIsUpdateModalOpen(true);
+      setUpdateFeedback(`Pembaruan v${result.update.latestVersion} tersedia di GitHub Releases.`);
+    } else if (force) {
+      if (result.status === 'up-to-date') {
+        setAvailableUpdate(null);
+        setUpdateFeedback(`Aplikasi sudah menggunakan versi terbaru (v${result.currentVersion.versionName}).`);
+      } else if (result.status === 'unconfigured') {
+        setUpdateFeedback('Repositori GitHub belum terhubung pada build ini.');
+      } else if (result.status === 'error') {
+        setUpdateFeedback(result.message);
+      }
+    }
+  }, []);
+
+  // Load installed app version & check GitHub Releases automatically after initial render
+  useEffect(() => {
+    let active = true;
+    getCurrentAppVersion().then((info) => {
+      if (active) setAppVersion(info);
+    });
+    const timer = window.setTimeout(() => {
+      if (active) runUpdateCheck(false);
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [runUpdateCheck]);
+
   // Android APK Back button handler (closes open drawer/modal, returns to Beranda, then confirms exit)
   useEffect(() => {
     const win = window as unknown as { __lenteraHandleBack?: () => boolean };
     win.__lenteraHandleBack = () => {
+      if (isUpdateModalOpen) {
+        setIsUpdateModalOpen(false);
+        return true;
+      }
       if (isExitConfirmOpen) {
         setIsExitConfirmOpen(false);
         return true;
@@ -134,7 +194,7 @@ export default function App() {
     return () => {
       delete win.__lenteraHandleBack;
     };
-  }, [isExitConfirmOpen, isMenuOpen, isCityModalOpen, activeTab]);
+  }, [isUpdateModalOpen, isExitConfirmOpen, isMenuOpen, isCityModalOpen, activeTab]);
 
   // Listen to Service Worker TRIGGER_ADZAN, URL ?adzan=1, and Capacitor Native notification events
   useEffect(() => {
@@ -526,6 +586,11 @@ export default function App() {
             subtitle: `Memutar adzan pilihan · ${selectedCity.name}.`,
           });
         }}
+        appVersion={appVersion}
+        checkingUpdate={checkingUpdate}
+        updateFeedback={updateFeedback}
+        availableUpdate={availableUpdate}
+        onCheckForUpdate={() => runUpdateCheck(true)}
       />
 
       <CityModal
@@ -534,6 +599,80 @@ export default function App() {
         onSelect={handleSelectCity}
         onClose={() => setIsCityModalOpen(false)}
       />
+
+      {isUpdateModalOpen && availableUpdate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="update-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setIsUpdateModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-5 shadow-xl dark:border-neutral-800 dark:bg-[#121B19]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="update-dialog-title"
+                  className="font-display text-base font-semibold text-neutral-900 dark:text-neutral-100"
+                >
+                  Pembaruan Tersedia
+                </h2>
+                <p className="mt-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-400">
+                  v{availableUpdate.currentVersion} → v{availableUpdate.latestVersion}
+                  {availableUpdate.assetSizeBytes
+                    ? ` · ${formatBytes(availableUpdate.assetSizeBytes)}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsUpdateModalOpen(false)}
+                aria-label="Tutup dialog pembaruan"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {availableUpdate.releaseNotes && (
+              <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line rounded-xl bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-600 dark:bg-[#0B1110] dark:text-neutral-400">
+                {availableUpdate.releaseNotes}
+              </p>
+            )}
+
+            <p className="mt-3 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+              Pasang APK terbaru langsung di atas versi lama agar pengaturan kota dan pengingat tetap tersimpan.
+            </p>
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  dismissUpdateTag(availableUpdate.tagName);
+                  setIsUpdateModalOpen(false);
+                }}
+                className="min-h-[40px] rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-neutral-700 dark:bg-[#0B1110] dark:text-neutral-200"
+              >
+                Nanti Saja
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsUpdateModalOpen(false);
+                  openUpdateDownload(availableUpdate.downloadUrl);
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-900 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Unduh Pembaruan</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isExitConfirmOpen && (
         <div
